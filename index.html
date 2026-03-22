@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Job Hunter - Warsaw</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <h1>AI Job Hunter <span class="subtitle">Warsaw</span></h1>
+      <div class="header-stats" id="headerStats"></div>
+    </div>
+
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="Filter jobs, companies, skills...">
+    </div>
+
+    <!-- Filter panel (hidden by default) -->
+    <div class="filter-panel" id="filterPanel">
+      <div class="filter-group">
+        <div class="filter-group-title">Work Type</div>
+        <div class="filter-options" id="filterType">
+          <label><input type="checkbox" value="remote"><span>Remote</span><span class="filter-count" data-count="type-remote"></span></label>
+          <label><input type="checkbox" value="hybrid"><span>Hybrid</span><span class="filter-count" data-count="type-hybrid"></span></label>
+          <label><input type="checkbox" value="onsite"><span>Onsite</span><span class="filter-count" data-count="type-onsite"></span></label>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Experience</div>
+        <div class="filter-options" id="filterExperience">
+          <label><input type="checkbox" value="intern"><span>Intern</span><span class="filter-count" data-count="exp-intern"></span></label>
+          <label><input type="checkbox" value="junior"><span>Junior</span><span class="filter-count" data-count="exp-junior"></span></label>
+          <label><input type="checkbox" value="mid"><span>Mid</span><span class="filter-count" data-count="exp-mid"></span></label>
+          <label><input type="checkbox" value="senior"><span>Senior</span><span class="filter-count" data-count="exp-senior"></span></label>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Contract</div>
+        <div class="filter-options" id="filterContract">
+          <label><input type="checkbox" value="B2B"><span>B2B</span><span class="filter-count" data-count="contract-B2B"></span></label>
+          <label><input type="checkbox" value="UoP"><span>UoP</span><span class="filter-count" data-count="contract-UoP"></span></label>
+          <label><input type="checkbox" value="Staż"><span>Internship</span><span class="filter-count" data-count="contract-Staż"></span></label>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Status</div>
+        <div class="filter-options" id="filterStatus">
+          <label><input type="checkbox" value="new"><span>New</span><span class="filter-count" data-count="status-new"></span></label>
+          <label><input type="checkbox" value="interested"><span>Interested</span><span class="filter-count" data-count="status-interested"></span></label>
+          <label><input type="checkbox" value="applied"><span>Applied</span><span class="filter-count" data-count="status-applied"></span></label>
+          <label><input type="checkbox" value="interview"><span>Interview</span><span class="filter-count" data-count="status-interview"></span></label>
+          <label><input type="checkbox" value="rejected"><span>Rejected</span><span class="filter-count" data-count="status-rejected"></span></label>
+          <label><input type="checkbox" value="hidden"><span>Hidden</span><span class="filter-count" data-count="status-hidden"></span></label>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Source</div>
+        <div class="source-toggles" id="filterSource">
+          <button class="source-toggle" data-source="pracuj.pl" title="pracuj.pl"><svg viewBox="0 0 100 100" width="22" height="22"><circle cx="50" cy="50" r="48" fill="#888"/><path d="M33 75V31c0-2 1.5-3.5 3.5-3.5h12c12 0 21 8 21 19s-9 19-21 19H44v9.5H33zm11-22h8c6 0 10-4 10-9.5S58 34 52 34h-8v19z" fill="#111"/><circle cx="72" cy="74" r="5.5" fill="#111"/></svg></button>
+          <button class="source-toggle" data-source="justjoin.it" title="justjoin.it"><svg viewBox="0 0 100 32" width="64" height="22"><text x="2" y="26" font-size="28" font-weight="800" font-family="Arial,Helvetica,sans-serif" fill="#888" letter-spacing="-1">justjoin.it</text></svg></button>
+          <button class="source-toggle" data-source="nofluffjobs" title="No Fluff Jobs"><svg viewBox="0 0 100 100" width="22" height="22"><rect x="0" y="0" width="100" height="100" rx="8" fill="#888"/><text x="8" y="33" font-size="28" font-weight="900" font-family="Arial,Helvetica,sans-serif" fill="#111" letter-spacing="-1">NO</text><text x="8" y="60" font-size="25" font-weight="900" font-family="Arial,Helvetica,sans-serif" fill="#111" letter-spacing="-1">FLUFF</text><text x="8" y="88" font-size="28" font-weight="900" font-family="Arial,Helvetica,sans-serif" fill="#111" letter-spacing="-1">JOBS</text></svg></button>
+          <button class="source-toggle" data-source="rocketjobs" title="Rocket Jobs"><svg viewBox="0 0 100 50" width="45" height="22"><circle cx="25" cy="30" r="14" fill="none" stroke="#888" stroke-width="6"/><path d="M22 18l-3 8 5-3 5 3-3-8z" fill="#888"/><path d="M24 6l-2 12h4L24 6z" fill="#888"/><path d="M20 14l-4 2 3 4z" fill="#888"/><path d="M28 14l4 2-3 4z" fill="#888"/><text x="44" y="40" font-size="30" font-weight="800" font-family="Arial,Helvetica,sans-serif" fill="#888" letter-spacing="-1">RJ</text></svg></button>
+          <button class="source-toggle" data-source="linkedin" title="LinkedIn"><svg viewBox="0 0 100 100" width="22" height="22"><rect x="2" y="2" width="96" height="96" rx="14" fill="#888"/><rect x="18" y="40" width="12" height="42" fill="#111"/><circle cx="24" cy="26" r="8" fill="#111"/><path d="M44 82V40h12v5c3-4 8-6 14-6 13 0 16 8 16 20v23H74V62c0-7-2-12-8-12-7 0-10 5-10 12v20H44z" fill="#111"/></svg></button>
+          <button class="source-toggle" data-source="indeed" title="Indeed"><svg viewBox="0 0 100 100" width="22" height="22"><path d="M25 8c18-4 35 2 48 16" fill="none" stroke="#888" stroke-width="5" stroke-linecap="round"/><circle cx="55" cy="32" r="8" fill="#888"/><path d="M47 48h16v36c0 5-3 10-9 12-4 1-8 0-11-2l5-8c1 1 3 1 4 0 2-1 3-3 3-5V48z" fill="#888"/></svg></button>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Sort By</div>
+        <div class="filter-options" id="sortBySection">
+          <label><input type="radio" name="sortBy" value="score-desc" checked><span>Score (High-Low)</span></label>
+          <label><input type="radio" name="sortBy" value="score-asc"><span>Score (Low-High)</span></label>
+          <label><input type="radio" name="sortBy" value="salary-desc"><span>Salary (High-Low)</span></label>
+          <label><input type="radio" name="sortBy" value="salary-asc"><span>Salary (Low-High)</span></label>
+          <label><input type="radio" name="sortBy" value="date-desc"><span>Newest First</span></label>
+          <label><input type="radio" name="sortBy" value="date-asc"><span>Oldest First</span></label>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Tab navigation -->
+  <nav class="tabs">
+    <div class="tabs-left">
+      <button class="tab active" data-tab="jobs">Jobs</button>
+      <button class="tab" data-tab="profile">Profile</button>
+      <button class="tab" data-tab="trends">Trends</button>
+      <button class="tab" data-tab="runs">Run History</button>
+      <button class="tab" data-tab="stats">Stats</button>
+    </div>
+    <button class="filter-toggle" id="filterToggle" title="Filters">&#9776;</button>
+  </nav>
+
+  <main>
+    <!-- Jobs tab -->
+    <section id="jobsTab" class="tab-content active">
+      <table id="jobsTable">
+        <thead>
+          <tr>
+            <th class="col-score">Score</th>
+            <th class="col-title">Title</th>
+            <th class="col-company">Company</th>
+            <th class="col-salary">Salary (PLN/mo)</th>
+            <th class="col-type">Type</th>
+            <th class="col-level">Level</th>
+            <th class="col-contract">Contract</th>
+            <th class="col-posted">Posted</th>
+            <th class="col-source">Source</th>
+            <th class="col-status">Status</th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="jobsBody"></tbody>
+      </table>
+      <div id="noResults" class="no-results" style="display:none">No jobs match your filters.</div>
+    </section>
+
+    <!-- Profile tab -->
+    <section id="profileTab" class="tab-content">
+      <div class="profile-container">
+        <h2 class="section-title">Your Profile</h2>
+        <p class="section-desc">Fill in your skills and preferences. Jobs are scored against this profile to show your best matches.</p>
+
+        <div class="profile-form">
+          <div class="form-group">
+            <label for="profileName">Name</label>
+            <input type="text" id="profileName" placeholder="Your name">
+          </div>
+
+          <div class="form-group">
+            <label for="profileTitle">Current / Target Role</label>
+            <input type="text" id="profileTitle" placeholder="e.g. ML Engineer, Data Scientist, Prompt Engineer">
+          </div>
+
+          <div class="form-group">
+            <label for="profileSkills">Skills <span class="hint">(comma separated)</span></label>
+            <textarea id="profileSkills" rows="3" placeholder="e.g. Python, PyTorch, LLM, NLP, RAG, SQL, Docker, AWS"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="profileExperience">Experience Level</label>
+            <select id="profileExperience">
+              <option value="intern">Intern</option>
+              <option value="junior">Junior</option>
+              <option value="mid" selected>Mid</option>
+              <option value="senior">Senior</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="profilePreferredType">Preferred Work Type</label>
+            <select id="profilePreferredType">
+              <option value="any">Any</option>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">Onsite</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="profileMinSalary">Minimum Salary (PLN/mo)</label>
+            <input type="number" id="profileMinSalary" placeholder="e.g. 15000">
+          </div>
+
+          <div class="form-group">
+            <label for="profileSummary">About / Experience Summary</label>
+            <textarea id="profileSummary" rows="5" placeholder="Brief summary of your background, projects, and what you're looking for..."></textarea>
+          </div>
+
+          <button class="btn-primary" id="saveProfile">Save Profile & Re-score Jobs</button>
+          <span class="save-status" id="saveStatus"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Trends tab -->
+    <section id="trendsTab" class="tab-content">
+      <div class="trends-container">
+        <h2 class="section-title">AI Skills Trends — Warsaw</h2>
+        <p class="section-desc">Most in-demand skills across all job listings, and how they compare.</p>
+        <div id="trendsContent"></div>
+      </div>
+    </section>
+
+    <!-- Run History tab -->
+    <section id="runsTab" class="tab-content">
+      <table id="runsTable">
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Query</th>
+            <th>Source</th>
+            <th>Status</th>
+            <th>Found</th>
+            <th>Qualified</th>
+            <th>Duplicates</th>
+            <th>New</th>
+          </tr>
+        </thead>
+        <tbody id="runsBody"></tbody>
+      </table>
+    </section>
+
+    <!-- Stats tab -->
+    <section id="statsTab" class="tab-content">
+      <div class="stats-grid" id="statsGrid"></div>
+    </section>
+  </main>
+
+  <!-- Cover letter modal -->
+  <div id="coverLetterModal" class="modal" style="display:none">
+    <div class="modal-content modal-wide">
+      <button class="modal-close" id="coverLetterClose">&times;</button>
+      <div id="coverLetterBody"></div>
+    </div>
+  </div>
+
+  <!-- Job detail modal -->
+  <div id="jobModal" class="modal" style="display:none">
+    <div class="modal-content">
+      <button class="modal-close" id="modalClose">&times;</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="data/source-logos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
