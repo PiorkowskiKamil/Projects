@@ -1,0 +1,356 @@
+// Scraper orchestrator — runs all scrapers, deduplicates, scores, and saves
+import { writeFileSync, readFileSync, existsSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+
+import { scrape as scrapeJustjoin } from './scrapers/justjoin.js';
+import { scrape as scrapeNofluff } from './scrapers/nofluffjobs.js';
+import { scrape as scrapePracuj } from './scrapers/pracuj.js';
+import { scrape as scrapeBulldog } from './scrapers/bulldogjob.js';
+import { scrape as scrapeRocket } from './scrapers/rocketjobs.js';
+import { scrape as scrapeLinkedin } from './scrapers/linkedin.js';
+import { scrape as scrapeIndeed } from './scrapers/indeed.js';
+import { fetchRatings } from './scrapers/gowork.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DATA_PATH = join(__dirname, 'data', 'jobs.json');
+const RUNS_PATH = join(__dirname, 'data', 'runs.json');
+
+// ── Senior title detection ─────────────────────────────────────
+const SENIOR_TITLE_PATTERNS = /\b(senior|lead|principal|staff|head\s+of|director|vp\b|vice\s+president)\b/i;
+const JUNIOR_TITLE_PATTERNS = /\b(junior|intern|trainee|entry[\s-]level|graduate)\b/i;
+
+function isSeniorByTitle(title) {
+  if (!title) return false;
+  if (JUNIOR_TITLE_PATTERNS.test(title)) return false;
+  return SENIOR_TITLE_PATTERNS.test(title);
+}
+
+// Warsaw market salary estimates (PLN/month) by experience
+const SALARY_ESTIMATES = {
+  intern:  { min: 5000,  max: 8000 },
+  junior:  { min: 8000,  max: 14000 },
+  mid:     { min: 15000, max: 25000 },
+  senior:  { min: 25000, max: 40000 }
+};
+
+const ALL_SCRAPERS = [
+  { name: 'justjoin.it', fn: scrapeJustjoin },
+  { name: 'nofluffjobs', fn: scrapeNofluff },
+  { name: 'pracuj.pl',   fn: scrapePracuj },
+  { name: 'bulldogjob',  fn: scrapeBulldog },
+  { name: 'rocketjobs',  fn: scrapeRocket },
+  { name: 'linkedin',    fn: scrapeLinkedin },
+  { name: 'indeed',      fn: scrapeIndeed }
+];
+
+// ── Deduplication ──────────────────────────────────────────────
+function normalizeTitle(title) {
+  return title.toLowerCase()
+    .replace(/[^a-z0-9 ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Strip legal suffixes common in Polish job boards
+const COMPANY_SUFFIXES = /\b(sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|ltd\.?|limited|inc\.?|gmbh|sp\.?\s*j\.?|spółka|spolka|sp\.?\s*k\.?|group|polska|poland)\b/gi;
+
+function normalizeCompany(name) {
+  return (name || '').toLowerCase()
+    .replace(COMPANY_SUFFIXES, '')
+    .replace(/[^a-z0-9 ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeUrl(url) {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    return u.pathname.replace(/\/+$/, '').toLowerCase();
+  } catch { return ''; }
+}
+
+function jobRichness(job) {
+  let score = 0;
+  if (job.description && job.description.length > 50) score += job.description.length;
+  if (job.skills && job.skills.length) score += job.skills.length * 20;
+  if (job.salaryMin) score += 50;
+  if (job.salaryMax) score += 50;
+  return score;
+}
+
+function findDuplicate(job, existingJobs) {
+  const normTitle = normalizeTitle(job.title);
+  const normCompany = normalizeCompany(job.company);
+  const normUrl = normalizeUrl(job.url);
+
+  return existingJobs.find(existing => {
+    const existNormTitle = normalizeTitle(existing.title);
+    const existNormCompany = normalizeCompany(existing.company);
+
+    // URL-based dedup: same path across different domains
+    if (normUrl && normalizeUrl(existing.url) === normUrl) return true;
+
+    // Exact title + company match
+    if (existNormTitle === normTitle && existNormCompany === normCompany) return true;
+
+    // Fuzzy: same company + very similar title
+    if (existNormCompany === normCompany && existNormCompany.length > 0) {
+      const shorter = Math.min(existNormTitle.length, normTitle.length);
+      if (shorter > 10) {
+        if (existNormTitle.includes(normTitle) || normTitle.includes(existNormTitle)) return true;
+        // Simple similarity: shared words
+        const words1 = new Set(existNormTitle.split(' '));
+        const words2 = new Set(normTitle.split(' '));
+        const shared = [...words1].filter(w => words2.has(w)).length;
+        const ratio = shared / Math.max(words1.size, words2.size);
+        if (ratio > 0.7) return true;
+      }
+    }
+
+    return false;
+  }) || null;
+}
+
+// ── Normalize salary (detect hourly rates and convert) ────────
+function normalizeSalary(job) {
+  if (job.salaryMin && job.salaryMax) {
+    // If both values are under 500, likely hourly rates — convert to monthly (168 hrs/mo)
+    if (job.salaryMin < 500 && job.salaryMax < 500) {
+      job.salaryMin = Math.round(job.salaryMin * 168);
+      job.salaryMax = Math.round(job.salaryMax * 168);
+    }
+    // If values look like annual (> 100k), convert to monthly
+    if (job.salaryMin > 100000) {
+      job.salaryMin = Math.round(job.salaryMin / 12);
+      job.salaryMax = Math.round(job.salaryMax / 12);
+    }
+  }
+}
+
+// ── Add estimated salary if missing ───────────────────────────
+function addEstimatedSalary(job) {
+  if (!job.salaryMin && !job.salaryMax) {
+    const est = SALARY_ESTIMATES[job.experience] || SALARY_ESTIMATES.mid;
+    job.salaryEstMin = est.min;
+    job.salaryEstMax = est.max;
+  }
+}
+
+// ── Generate unique ID ────────────────────────────────────────
+function generateId(job, index) {
+  const slug = (job.title + '-' + job.company)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 50);
+  return `${job.source}-${slug}-${index}`;
+}
+
+// ── Main scrape function ──────────────────────────────────────
+export async function runScrape(sourceFilter, config = {}) {
+  const scrapers = sourceFilter
+    ? ALL_SCRAPERS.filter(s => sourceFilter.includes(s.name))
+    : ALL_SCRAPERS;
+
+  console.log(`\n=== AI Job Hunter — Scraping ${scrapers.length} sources ===\n`);
+
+  // Load existing jobs
+  let existingJobs = [];
+  if (existsSync(DATA_PATH)) {
+    try {
+      const data = JSON.parse(readFileSync(DATA_PATH, 'utf-8'));
+      existingJobs = data.jobs || [];
+    } catch { /* start fresh */ }
+  }
+
+  // ── Sanitize existing dates ───────────────────────────────
+  for (const job of existingJobs) {
+    if (job.postedDate) {
+      const d = new Date(typeof job.postedDate === 'number' ? job.postedDate : job.postedDate);
+      if (isNaN(d.getTime()) || d.getFullYear() < 2024 || d.getFullYear() > 2030) {
+        job.postedDate = job.scrapedAt || new Date().toISOString();
+      } else if (typeof job.postedDate === 'number') {
+        job.postedDate = d.toISOString();
+      }
+    }
+  }
+
+  // ── Purge senior jobs from database ───────────────────────
+  const beforeCount = existingJobs.length;
+  existingJobs = existingJobs.filter(job => {
+    if (job.experience === 'senior') return false;
+    if (job.experience === 'mid' && isSeniorByTitle(job.title)) return false;
+    return true;
+  });
+  if (existingJobs.length < beforeCount) {
+    console.log(`[filter] Removed ${beforeCount - existingJobs.length} senior jobs from database`);
+  }
+
+  // Load existing runs
+  let runs = [];
+  if (existsSync(RUNS_PATH)) {
+    try {
+      runs = JSON.parse(readFileSync(RUNS_PATH, 'utf-8'));
+    } catch { /* start fresh */ }
+  }
+
+  const allNewJobs = [];
+  const runResults = [];
+
+  // Run all scrapers in parallel
+  const results = await Promise.allSettled(
+    scrapers.map(async ({ name, fn }) => {
+      const start = Date.now();
+      try {
+        const jobs = await fn(config);
+        const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        console.log(`[${name}] Completed in ${elapsed}s — ${jobs.length} raw results`);
+        return { name, jobs, status: 'completed' };
+      } catch (err) {
+        console.error(`[${name}] FAILED:`, err.message);
+        return { name, jobs: [], status: 'failed', error: err.message };
+      }
+    })
+  );
+
+  // Process results
+  for (const result of results) {
+    const { name, jobs, status, error } = result.value || result.reason || {};
+    const sourceJobs = jobs || [];
+
+    let newCount = 0;
+    let dupCount = 0;
+
+    for (const job of sourceJobs) {
+      // Skip senior-level jobs
+      if (job.experience === 'senior') continue;
+      if (job.experience === 'mid' && isSeniorByTitle(job.title)) continue;
+
+      const dup = findDuplicate(job, [...existingJobs, ...allNewJobs]);
+      if (dup) {
+        // Keep richer version: if new job has more data, merge into existing
+        if (jobRichness(job) > jobRichness(dup)) {
+          const preserved = { id: dup.id, status: dup.status, notes: dup.notes, lastSeenAt: dup.lastSeenAt, missedRuns: dup.missedRuns };
+          Object.assign(dup, job, preserved);
+          dup.lastSeenAt = new Date().toISOString();
+        }
+        dupCount++;
+        continue;
+      }
+
+      // Assign ID, estimated salary, tracking fields
+      job.id = generateId(job, existingJobs.length + allNewJobs.length);
+      normalizeSalary(job);
+      job.status = 'new';
+      job.notes = '';
+      job.isDuplicate = false;
+      job.lastSeenAt = new Date().toISOString();
+      job.missedRuns = 0;
+      addEstimatedSalary(job);
+
+      allNewJobs.push(job);
+      newCount++;
+    }
+
+    runResults.push({
+      timestamp: new Date().toISOString(),
+      query: 'AI jobs Warsaw',
+      source: name,
+      status: status || 'completed',
+      found: sourceJobs.length,
+      qualified: sourceJobs.length,
+      duplicates: dupCount,
+      new: newCount,
+      error: error || null
+    });
+  }
+
+  // ── Expiry tracking ────────────────────────────────────────
+  // Build a set of titles+companies from this scrape for "seen" detection
+  const allScrapedKeys = new Set();
+  for (const result of results) {
+    const sourceJobs = (result.value || result.reason || {}).jobs || [];
+    for (const job of sourceJobs) {
+      const key = normalizeTitle(job.title) + '||' + (job.company || '').toLowerCase().trim();
+      allScrapedKeys.add(key);
+    }
+  }
+
+  const USER_STATUSES = new Set(['interested', 'applied', 'interview', 'rejected']);
+  const now = new Date();
+
+  for (const job of existingJobs) {
+    const key = normalizeTitle(job.title) + '||' + (job.company || '').toLowerCase().trim();
+    if (allScrapedKeys.has(key)) {
+      // Job still live — reset tracking
+      job.lastSeenAt = now.toISOString();
+      job.missedRuns = 0;
+    } else {
+      // Job not found this run
+      job.missedRuns = (job.missedRuns || 0) + 1;
+    }
+
+    // Never auto-change user-set statuses
+    if (USER_STATUSES.has(job.status)) continue;
+
+    // Auto-expire checks
+    if (job.expiresAt && new Date(job.expiresAt) < now) {
+      job.status = 'expired';
+    } else if ((job.missedRuns || 0) >= 3) {
+      job.status = 'expired';
+    } else if (job.postedDate) {
+      const age = (now - new Date(job.postedDate)) / (1000 * 60 * 60 * 24);
+      if (age > 30) job.status = 'expired';
+    }
+  }
+
+  // Merge: new jobs go on top
+  const mergedJobs = [...allNewJobs, ...existingJobs];
+  runs = [...runResults, ...runs].slice(0, 200); // Keep last 200 runs
+
+  // ── GoWork ratings (non-blocking) ──────────────────────────
+  try {
+    const allCompanies = mergedJobs.map(j => j.company).filter(Boolean);
+    const uniqueCompanies = [...new Set(allCompanies)];
+    console.log(`[gowork] Processing ${uniqueCompanies.length} companies (batch: 50)...`);
+    const ratings = await fetchRatings(uniqueCompanies, 50);
+    // Apply ratings to ALL jobs
+    for (const job of mergedJobs) {
+      const normCompany = normalizeCompany(job.company);
+      const cached = ratings[normCompany];
+      if (cached && cached.rating) {
+        job.goworkRating = cached.rating;
+        job.goworkReviewCount = cached.reviewCount;
+        job.goworkUrl = cached.url;
+      }
+    }
+  } catch (err) {
+    console.error('[gowork] Rating fetch failed (non-blocking):', err.message);
+  }
+
+  // Save
+  const output = { jobs: mergedJobs, runs };
+  writeFileSync(DATA_PATH, JSON.stringify(output, null, 2));
+  writeFileSync(RUNS_PATH, JSON.stringify(runs, null, 2));
+
+  // Also update the mock-jobs files for backwards compat
+  writeFileSync(join(__dirname, 'data', 'mock-jobs.json'), JSON.stringify(output, null, 2));
+  writeFileSync(
+    join(__dirname, 'data', 'mock-jobs.js'),
+    `// Auto-generated by scraper — ${new Date().toISOString()}\nwindow.MOCK_DATA = ${JSON.stringify(output, null, 2)};`
+  );
+
+  console.log(`\n=== Summary ===`);
+  console.log(`New jobs found: ${allNewJobs.length}`);
+  console.log(`Total jobs in database: ${mergedJobs.length}`);
+  console.log(`Data saved to ${DATA_PATH}\n`);
+
+  return { newJobs: allNewJobs.length, totalJobs: mergedJobs.length, runs: runResults };
+}
+
+// Run directly with: node scrape.js
+const scriptArg = process.argv[1] || '';
+if (scriptArg.replace(/\\/g, '/').endsWith('scrape.js')) {
+  runScrape().catch(console.error);
+}
