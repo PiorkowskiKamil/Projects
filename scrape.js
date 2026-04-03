@@ -54,7 +54,7 @@ function normalizeTitle(title) {
 }
 
 // Strip legal suffixes common in Polish job boards
-const COMPANY_SUFFIXES = /\b(sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|ltd\.?|limited|inc\.?|gmbh|sp\.?\s*j\.?|spółka|spolka|sp\.?\s*k\.?|group|polska|poland)\b/gi;
+const COMPANY_SUFFIXES = /\b(sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|ltd\.?|limited|inc\.?|gmbh|sp\.?\s*j\.?|spółka|spolka|sp\.?\s*k\.?|group|polska|poland|spolka\s*akcyjna|spólka|co\.?|corp\.?|llc\.?|plc\.?|ag\.?|se\.?)\b/gi;
 
 function normalizeCompany(name) {
   return (name || '').toLowerCase()
@@ -62,6 +62,28 @@ function normalizeCompany(name) {
     .replace(/[^a-z0-9 ]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Synonym groups — titles that mean the same role
+const TITLE_SYNONYMS = [
+  ['ai', 'artificial intelligence'],
+  ['ml', 'machine learning'],
+  ['senior', 'sr', 'principal', 'staff'],
+  ['junior', 'jr'],
+  ['engineer', 'developer', 'programmer'],
+  ['data scientist', 'data science'],
+  ['nlp', 'natural language processing'],
+  ['devops', 'site reliability', 'sre'],
+];
+
+function normalizeTitleSemantic(title) {
+  let t = title.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+  for (const group of TITLE_SYNONYMS) {
+    for (let i = 1; i < group.length; i++) {
+      t = t.replace(new RegExp(`\\b${group[i].replace(/\s+/g, '\\s+')}\\b`, 'g'), group[0]);
+    }
+  }
+  return t;
 }
 
 function normalizeUrl(url) {
@@ -81,8 +103,20 @@ function jobRichness(job) {
   return score;
 }
 
+function companiesMatch(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  // First-word match: "Google" matches "Google Poland", "EY" matches "EY Global"
+  const aFirst = a.split(' ')[0];
+  const bFirst = b.split(' ')[0];
+  if (aFirst.length >= 3 && (a.startsWith(b) || b.startsWith(a))) return true;
+  if (aFirst.length >= 3 && aFirst === bFirst) return true;
+  return false;
+}
+
 function findDuplicate(job, existingJobs) {
   const normTitle = normalizeTitle(job.title);
+  const semTitle = normalizeTitleSemantic(job.title);
   const normCompany = normalizeCompany(job.company);
   const normUrl = normalizeUrl(job.url);
 
@@ -94,16 +128,19 @@ function findDuplicate(job, existingJobs) {
     if (normUrl && normalizeUrl(existing.url) === normUrl) return true;
 
     // Exact title + company match
-    if (existNormTitle === normTitle && existNormCompany === normCompany) return true;
+    if (existNormTitle === normTitle && companiesMatch(existNormCompany, normCompany)) return true;
 
-    // Fuzzy: same company + very similar title
-    if (existNormCompany === normCompany && existNormCompany.length > 0) {
+    // Semantic title match: "ML Engineer" = "Machine Learning Developer"
+    if (companiesMatch(existNormCompany, normCompany) && normCompany.length > 0) {
+      const existSemTitle = normalizeTitleSemantic(existing.title);
+      if (semTitle === existSemTitle) return true;
+
       const shorter = Math.min(existNormTitle.length, normTitle.length);
       if (shorter > 10) {
         if (existNormTitle.includes(normTitle) || normTitle.includes(existNormTitle)) return true;
-        // Simple similarity: shared words
-        const words1 = new Set(existNormTitle.split(' '));
-        const words2 = new Set(normTitle.split(' '));
+        // Word overlap with semantic titles
+        const words1 = new Set(existSemTitle.split(' '));
+        const words2 = new Set(semTitle.split(' '));
         const shared = [...words1].filter(w => words2.has(w)).length;
         const ratio = shared / Math.max(words1.size, words2.size);
         if (ratio > 0.7) return true;
@@ -130,10 +167,32 @@ function normalizeSalary(job) {
   }
 }
 
-// ── Add estimated salary if missing ───────────────────────────
-function addEstimatedSalary(job) {
+// ── Add estimated salary if missing (learns from scraped data) ─
+function buildSalaryModel(allJobs) {
+  const byLevel = {};
+  for (const job of allJobs) {
+    if (!job.salaryMin || !job.salaryMax) continue;
+    const lvl = job.experience || 'mid';
+    if (!byLevel[lvl]) byLevel[lvl] = [];
+    byLevel[lvl].push({ min: job.salaryMin, max: job.salaryMax });
+  }
+  const model = {};
+  for (const [lvl, salaries] of Object.entries(byLevel)) {
+    if (salaries.length < 5) continue; // need enough data points
+    salaries.sort((a, b) => a.min - b.min);
+    const mid = Math.floor(salaries.length / 2);
+    // Use median rather than mean to avoid outlier skew
+    model[lvl] = {
+      min: salaries[Math.floor(salaries.length * 0.25)].min,
+      max: salaries[Math.floor(salaries.length * 0.75)].max
+    };
+  }
+  return model;
+}
+
+function addEstimatedSalary(job, salaryModel) {
   if (!job.salaryMin && !job.salaryMax) {
-    const est = SALARY_ESTIMATES[job.experience] || SALARY_ESTIMATES.mid;
+    const est = salaryModel[job.experience] || SALARY_ESTIMATES[job.experience] || SALARY_ESTIMATES.mid;
     job.salaryEstMin = est.min;
     job.salaryEstMax = est.max;
   }
@@ -200,10 +259,17 @@ export async function runScrape(sourceFilter, config = {}) {
     } catch { /* start fresh */ }
   }
 
+  // Build salary model from historical data (uses existing jobs with real salary data)
+  const salaryModel = buildSalaryModel(existingJobs);
+  if (Object.keys(salaryModel).length > 0) {
+    console.log(`[salary] Learned estimates from ${existingJobs.filter(j => j.salaryMin && j.salaryMax).length} jobs:`,
+      Object.entries(salaryModel).map(([k, v]) => `${k}: ${(v.min/1000).toFixed(0)}k-${(v.max/1000).toFixed(0)}k`).join(', '));
+  }
+
   const allNewJobs = [];
   const runResults = [];
 
-  // Run all scrapers in parallel
+  // Run all scrapers in parallel (with single retry on failure)
   const results = await Promise.allSettled(
     scrapers.map(async ({ name, fn }) => {
       const start = Date.now();
@@ -213,8 +279,17 @@ export async function runScrape(sourceFilter, config = {}) {
         console.log(`[${name}] Completed in ${elapsed}s — ${jobs.length} raw results`);
         return { name, jobs, status: 'completed' };
       } catch (err) {
-        console.error(`[${name}] FAILED:`, err.message);
-        return { name, jobs: [], status: 'failed', error: err.message };
+        console.warn(`[${name}] FAILED (attempt 1): ${err.message} — retrying in 5s...`);
+        await new Promise(r => setTimeout(r, 5000));
+        try {
+          const jobs = await fn(config);
+          const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+          console.log(`[${name}] Completed on retry in ${elapsed}s — ${jobs.length} raw results`);
+          return { name, jobs, status: 'completed' };
+        } catch (retryErr) {
+          console.error(`[${name}] FAILED (attempt 2):`, retryErr.message);
+          return { name, jobs: [], status: 'failed', error: retryErr.message };
+        }
       }
     })
   );
@@ -252,7 +327,7 @@ export async function runScrape(sourceFilter, config = {}) {
       job.isDuplicate = false;
       job.lastSeenAt = new Date().toISOString();
       job.missedRuns = 0;
-      addEstimatedSalary(job);
+      addEstimatedSalary(job, salaryModel);
 
       allNewJobs.push(job);
       newCount++;
@@ -315,14 +390,17 @@ export async function runScrape(sourceFilter, config = {}) {
     // Never auto-change user-set statuses
     if (USER_STATUSES.has(job.status)) continue;
 
-    // Auto-expire checks
+    // Auto-expire checks (more forgiving than before):
+    // - Explicit expiry date from the portal: respect it
+    // - Not seen for 24+ consecutive runs (~12 hours at 30min interval): likely delisted
+    // - Older than 60 days: probably filled
     if (job.expiresAt && new Date(job.expiresAt) < now) {
       job.status = 'expired';
-    } else if ((job.missedRuns || 0) >= 3) {
+    } else if ((job.missedRuns || 0) >= 24) {
       job.status = 'expired';
     } else if (job.postedDate) {
       const age = (now - new Date(job.postedDate)) / (1000 * 60 * 60 * 24);
-      if (age > 30) job.status = 'expired';
+      if (age > 60) job.status = 'expired';
     }
   }
 

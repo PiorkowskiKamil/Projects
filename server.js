@@ -8,6 +8,9 @@ import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as cheerio from 'cheerio';
+import puppeteerExtra from 'puppeteer-extra';
+import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape } from './scrape.js';
 
 const execFileAsync = promisify(execFile);
@@ -20,6 +23,15 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
 const SCRAPE_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const KEYWORDS_PATH = join(__dirname, 'data', 'search-keywords.json');
+const WEBHOOK_PATH = join(__dirname, 'data', 'webhook-config.json');
+
+function loadWebhookConfig() {
+  try { return JSON.parse(readFileSync(WEBHOOK_PATH, 'utf-8')); }
+  catch { return {}; }
+}
+function saveWebhookConfig(config) {
+  try { writeFileSync(WEBHOOK_PATH, JSON.stringify(config, null, 2)); } catch {}
+}
 
 function loadSearchKeywords() {
   try { return JSON.parse(readFileSync(KEYWORDS_PATH, 'utf-8')); }
@@ -31,7 +43,7 @@ function saveSearchKeywords(keywords) {
 
 const app = express();
 
-app.use(express.json({ limit: '50kb' }));
+app.use(express.json({ limit: '2mb' }));
 
 // ── Rate limiter for AI generation ────────────────────────────
 const aiRateLimit = { count: 0, resetAt: 0 };
@@ -107,6 +119,47 @@ app.put('/api/search-keywords', (req, res) => {
   res.json({ saved: keywords.length });
 });
 
+// ── API: Webhook config ───────────────────────────────────────
+app.get('/api/webhook-config', (req, res) => res.json(loadWebhookConfig()));
+app.put('/api/webhook-config', (req, res) => {
+  const config = { discordWebhook: (req.body?.discordWebhook || '').slice(0, 300) };
+  saveWebhookConfig(config);
+  res.json({ saved: true });
+});
+
+// Discord alert proxy — sends job matches to Discord webhook
+app.post('/api/discord-alert', async (req, res) => {
+  const { jobs: alertJobs } = req.body;
+  const config = loadWebhookConfig();
+  if (!config.discordWebhook) return res.status(400).json({ error: 'No Discord webhook configured' });
+  if (!alertJobs?.length) return res.json({ sent: 0 });
+
+  try {
+    const embeds = alertJobs.slice(0, 10).map(j => ({
+      title: j.title,
+      description: `**${j.company}** — ${j.matchScore}% match`,
+      url: j.url,
+      color: j.matchScore >= 90 ? 0x2ecc71 : j.matchScore >= 80 ? 0x3498db : 0x95a5a6,
+      fields: [
+        ...(j.salaryMin ? [{ name: 'Salary', value: `${(j.salaryMin/1000).toFixed(0)}k-${(j.salaryMax/1000).toFixed(0)}k PLN`, inline: true }] : []),
+        { name: 'Type', value: j.type, inline: true },
+        { name: 'Source', value: j.source, inline: true }
+      ],
+      timestamp: new Date().toISOString()
+    }));
+
+    await fetch(config.discordWebhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'AI Job Hunter', embeds })
+    });
+
+    res.json({ sent: embeds.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Discord webhook failed: ' + err.message });
+  }
+});
+
 // ── API: Scrape status ─────────────────────────────────────────
 app.get('/api/status', (req, res) => {
   const dataPath = join(__dirname, 'data', 'jobs.json');
@@ -120,11 +173,17 @@ app.get('/api/status', (req, res) => {
     } catch { /* ignore */ }
   }
 
+  let lastRunNewJobs = 0;
   const runsPath = join(__dirname, 'data', 'runs.json');
   if (existsSync(runsPath)) {
     try {
       const runs = JSON.parse(readFileSync(runsPath, 'utf-8'));
       lastRun = runs[0]?.timestamp || null;
+      // Sum new jobs from the most recent batch of runs (same timestamp)
+      if (runs.length) {
+        const batchTime = runs[0]?.timestamp;
+        lastRunNewJobs = runs.filter(r => r.timestamp === batchTime).reduce((s, r) => s + (r.new || 0), 0);
+      }
     } catch { /* ignore */ }
   }
 
@@ -132,6 +191,7 @@ app.get('/api/status', (req, res) => {
     scrapeInProgress,
     jobCount,
     lastRun,
+    lastRunNewJobs,
     nextRun: lastRun
       ? new Date(new Date(lastRun).getTime() + SCRAPE_INTERVAL_MS).toISOString()
       : 'pending',
@@ -488,6 +548,226 @@ ${jobContext}
   } catch (err) {
     console.error('[AI] CV generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message });
+  }
+});
+
+// ── AI: Interview Prep Sheet ──────────────────────────────────
+app.post('/api/generate-interview-prep', async (req, res) => {
+  if (!anthropic) return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env' });
+  if (!checkAIRateLimit()) return res.status(429).json({ error: 'Rate limit exceeded. Max 10 generations per minute.' });
+
+  const { profile: prof, job } = req.body;
+  if (!prof || !job) return res.status(400).json({ error: 'Missing profile or job data' });
+
+  try {
+    const jobContext = buildJobContext(job);
+    const profileContext = buildProfileContext(prof);
+
+    const message = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 2000,
+      system: `You are a career coach preparing a candidate for a job interview. Generate a practical interview prep sheet.
+
+Include these sections:
+1. COMPANY SNAPSHOT — What to know about the company (2-3 bullet points based on available info)
+2. TECHNICAL QUESTIONS — 5-7 likely technical questions based on the required skills
+3. BEHAVIORAL QUESTIONS — 3-4 questions common for this role level
+4. YOUR TALKING POINTS — 3-4 ways to connect the candidate's experience to this role's requirements
+5. QUESTIONS TO ASK THEM — 3-4 thoughtful questions the candidate should ask the interviewer
+
+Rules:
+- Be specific to this exact role and company, not generic
+- Reference the candidate's actual projects and skills from their profile
+- Keep each bullet concise (1-2 sentences)
+- Output plain text with section headers, no markdown formatting`,
+      messages: [{
+        role: 'user',
+        content: `Prepare me for an interview:\n\n<my_profile>\n${profileContext}\n</my_profile>\n\n<target_job>\n${jobContext}\n</target_job>`
+      }]
+    });
+
+    res.json({ prep: message.content[0].text });
+  } catch (err) {
+    console.error('[AI] Interview prep failed:', err.message);
+    res.status(500).json({ error: 'AI generation failed: ' + err.message });
+  }
+});
+
+// ── AI: Extract Profile from LinkedIn / CV ───────────────────
+
+let stealthRegistered = false;
+function getPuppeteer() {
+  if (!stealthRegistered) {
+    puppeteerExtra.use(StealthPlugin());
+    stealthRegistered = true;
+  }
+  return puppeteerExtra;
+}
+
+const PROFILE_EXTRACTION_PROMPT = `You are a profile data extractor. Given raw text from a LinkedIn profile or CV/resume, extract structured profile information.
+
+Return a JSON object with these fields (include only fields you can find evidence for):
+
+{
+  "name": "Full name",
+  "title": "Current or most recent job title / target role",
+  "skills": ["array", "of", "technical", "skills"],
+  "experience": "intern | junior | mid | senior",
+  "summary": "2-3 sentence professional summary based on the profile content",
+  "workHistory": [
+    { "title": "Job Title", "company": "Company Name", "from": "Start year", "to": "End year or Present", "description": "Brief role description" }
+  ],
+  "education": [
+    { "institution": "University/School", "degree": "Degree and field", "from": "Start year", "to": "End year" }
+  ],
+  "projects": [
+    { "name": "Project Name", "techStack": "Technologies used", "description": "What it does", "link": "" }
+  ],
+  "certifications": [
+    { "name": "Certification Name", "issuer": "Issuing Organization", "date": "Year or date" }
+  ],
+  "languages": [
+    { "language": "Language Name", "level": "native | fluent | intermediate | basic" }
+  ]
+}
+
+Rules:
+- Return ONLY valid JSON, no markdown, no explanation
+- For skills, extract individual technology names (e.g. "Python", "React", not "programming languages")
+- For experience level, infer from total years of professional experience: 0-1=intern, 1-2=junior, 2-5=mid, 5+=senior
+- For language levels, map CEFR levels: C2/C1=fluent, B2/B1=intermediate, A2/A1=basic, native=native
+- Omit empty arrays (don't include "projects": [] if no projects found)
+- Dates should be simple years or "Present" where applicable
+- Keep descriptions concise (1-2 sentences max)`;
+
+async function scrapeLinkedInProfile(url) {
+  const pup = getPuppeteer();
+  let browser;
+  try {
+    browser = await pup.launch({
+      headless: 'new',
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
+    });
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1024, height: 768 });
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const type = req.resourceType();
+      if (['image', 'font', 'media', 'stylesheet'].includes(type)) req.abort();
+      else req.continue();
+    });
+
+    await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
+
+    // Check for auth wall
+    const currentUrl = page.url();
+    if (currentUrl.includes('/authwall') || currentUrl.includes('/login')) {
+      throw new Error('This LinkedIn profile requires sign-in to view. Only public profiles can be imported.');
+    }
+
+    // Dismiss cookie consent
+    await page.evaluate(() => {
+      for (const btn of document.querySelectorAll('button')) {
+        const text = btn.textContent?.trim().toLowerCase();
+        if (text.includes('reject') || text.includes('decline') || text === 'accept') {
+          btn.click(); return;
+        }
+      }
+    });
+    await new Promise(r => setTimeout(r, 1000));
+
+    // Scroll to load lazy sections
+    await page.evaluate(async () => {
+      for (let i = 0; i < 5; i++) {
+        window.scrollBy(0, 800);
+        await new Promise(r => setTimeout(r, 500));
+      }
+    });
+
+    const text = await page.evaluate(() => document.body.innerText);
+    if (!text || text.length < 100) {
+      throw new Error('Could not extract profile content. The profile may be private or LinkedIn is blocking access.');
+    }
+    return text.slice(0, 20000);
+  } finally {
+    if (browser) try { await browser.close(); } catch {}
+  }
+}
+
+app.post('/api/extract-profile', async (req, res) => {
+  if (!anthropic) {
+    return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env' });
+  }
+  if (!checkAIRateLimit()) {
+    return res.status(429).json({ error: 'Rate limit exceeded. Max 10 generations per minute.' });
+  }
+
+  const { source, text, url, pdfBase64 } = req.body;
+  if (!source || !['linkedin', 'cv', 'cv-pdf'].includes(source)) {
+    return res.status(400).json({ error: 'Invalid source. Use "linkedin", "cv", or "cv-pdf".' });
+  }
+
+  let rawText = '';
+
+  try {
+    if (source === 'linkedin') {
+      if (!url || !/^https:\/\/(www\.)?linkedin\.com\/in\/.+/.test(url)) {
+        return res.status(400).json({ error: 'Invalid LinkedIn profile URL (expected https://www.linkedin.com/in/...)' });
+      }
+      console.log(`[AI] Scraping LinkedIn profile: ${url}`);
+      rawText = await scrapeLinkedInProfile(url);
+    } else if (source === 'cv') {
+      if (!text || text.length < 50) {
+        return res.status(400).json({ error: 'CV text too short (min 50 characters)' });
+      }
+      rawText = text.slice(0, 20000);
+    } else if (source === 'cv-pdf') {
+      if (!pdfBase64) {
+        return res.status(400).json({ error: 'Missing PDF data' });
+      }
+      const pdfBuffer = Buffer.from(pdfBase64, 'base64');
+      const pdfDoc = await getDocument({ data: new Uint8Array(pdfBuffer) }).promise;
+      const pages = [];
+      for (let i = 1; i <= pdfDoc.numPages; i++) {
+        const page = await pdfDoc.getPage(i);
+        const content = await page.getTextContent();
+        pages.push(content.items.map(item => item.str).join(' '));
+      }
+      rawText = pages.join('\n');
+      if (!rawText || rawText.length < 50) {
+        return res.status(400).json({ error: 'Could not extract enough text from the PDF. It may be a scanned image.' });
+      }
+      rawText = rawText.slice(0, 20000);
+    }
+
+    console.log(`[AI] Extracting profile from ${source} (${rawText.length} chars)...`);
+    const message = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 2000,
+      system: PROFILE_EXTRACTION_PROMPT,
+      messages: [{ role: 'user', content: `Extract profile data from this text:\n\n<text>\n${rawText}\n</text>` }]
+    });
+
+    const responseText = message.content[0].text;
+    let profile;
+    try {
+      const jsonMatch = responseText.match(/```(?:json)?\s*([\s\S]*?)```/) || [null, responseText];
+      profile = JSON.parse(jsonMatch[1].trim());
+    } catch {
+      return res.status(500).json({ error: 'Failed to parse AI response as JSON' });
+    }
+
+    if (!profile.name && !profile.title && !profile.skills?.length) {
+      return res.status(422).json({ error: 'Could not extract meaningful profile data from the provided content' });
+    }
+
+    console.log(`[AI] Profile extracted: ${profile.name || 'unnamed'}, ${(profile.skills || []).length} skills, ${(profile.workHistory || []).length} positions`);
+    res.json({ profile });
+  } catch (err) {
+    console.error(`[AI] Profile extraction failed (${source}):`, err.message);
+    res.status(500).json({ error: err.message });
   }
 });
 
