@@ -11,6 +11,7 @@ import { scrape as scrapeRocket } from './scrapers/rocketjobs.js';
 import { scrape as scrapeLinkedin } from './scrapers/linkedin.js';
 import { scrape as scrapeIndeed } from './scrapers/indeed.js';
 import { fetchRatings } from './scrapers/gowork.js';
+import { classifyJobs } from './scrapers/classifier.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = join(__dirname, 'data', 'jobs.json');
@@ -153,7 +154,11 @@ export async function runScrape(sourceFilter, config = {}) {
     ? ALL_SCRAPERS.filter(s => sourceFilter.includes(s.name))
     : ALL_SCRAPERS;
 
-  console.log(`\n=== AI Job Hunter — Scraping ${scrapers.length} sources ===\n`);
+  // Enable broader queries + LLM classification when API key is available
+  const wideNet = !!process.env.ANTHROPIC_API_KEY;
+  if (wideNet) config.wideNet = true;
+
+  console.log(`\n=== AI Job Hunter — Scraping ${scrapers.length} sources${wideNet ? ' (wide net + LLM classifier)' : ''} ===\n`);
 
   // Load existing jobs
   let existingJobs = [];
@@ -266,6 +271,22 @@ export async function runScrape(sourceFilter, config = {}) {
     });
   }
 
+  // ── LLM classification of borderline jobs ───────────────────
+  const candidateJobs = allNewJobs.filter(j => j._needsClassification);
+  if (candidateJobs.length > 0) {
+    const { kept, discarded } = await classifyJobs(candidateJobs);
+    const discardedIds = new Set(discarded.map(j => j.id));
+    // Remove discarded jobs from allNewJobs
+    for (let i = allNewJobs.length - 1; i >= 0; i--) {
+      if (discardedIds.has(allNewJobs[i].id)) {
+        allNewJobs.splice(i, 1);
+      }
+    }
+    console.log(`[classifier] Kept ${kept.length} of ${candidateJobs.length} broad-query candidates`);
+  }
+  // Clean up internal flag
+  for (const job of allNewJobs) delete job._needsClassification;
+
   // ── Expiry tracking ────────────────────────────────────────
   // Build a set of titles+companies from this scrape for "seen" detection
   const allScrapedKeys = new Set();
@@ -311,10 +332,12 @@ export async function runScrape(sourceFilter, config = {}) {
 
   // ── GoWork ratings (non-blocking) ──────────────────────────
   try {
+    const SKIP_COMPANIES = new Set(['unknown', 'poland', 'solid.jobs']);
     const allCompanies = mergedJobs.map(j => j.company).filter(Boolean);
-    const uniqueCompanies = [...new Set(allCompanies)];
-    console.log(`[gowork] Processing ${uniqueCompanies.length} companies (batch: 50)...`);
-    const ratings = await fetchRatings(uniqueCompanies, 50);
+    const uniqueCompanies = [...new Set(allCompanies)]
+      .filter(c => !SKIP_COMPANIES.has(c.toLowerCase()));
+    console.log(`[gowork] Processing ${uniqueCompanies.length} companies (batch: 150)...`);
+    const ratings = await fetchRatings(uniqueCompanies, 150);
     // Apply ratings to ALL jobs
     for (const job of mergedJobs) {
       const normCompany = normalizeCompany(job.company);

@@ -9,9 +9,44 @@ import * as cheerio from 'cheerio';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CACHE_PATH = join(__dirname, '..', 'data', 'company-ratings.json');
+
+// Known GoWork URLs discovered via standalone DDG search — bypasses DDG rate limiting
+const KNOWN_GOWORK_URLS = {
+  'ey': 'https://www.gowork.pl/opinie_czytaj,4506',
+  'nask': 'https://www.gowork.pl/opinie_czytaj,948873',
+  'it factory': 'https://www.gowork.pl/opinie_czytaj,26890349',
+  'b2bnetwork': 'https://www.gowork.pl/opinie_czytaj,24093544',
+  'jetbrains': 'https://www.gowork.pl/opinie_czytaj,25123863',
+  'techtree': 'https://www.gowork.pl/opinie_czytaj,25417284',
+  'virtusa': 'https://www.gowork.pl/opinie_czytaj,24074507',
+  'talan': 'https://www.gowork.pl/opinie_czytaj,27084824',
+  'ds stream': 'https://www.gowork.pl/opinie_czytaj,21475780',
+  'personit': 'https://www.gowork.pl/opinie_czytaj,25021769',
+  'coherent solutions': 'https://www.gowork.pl/opinie_czytaj,24123252',
+  'ardentcode': 'https://www.gowork.pl/opinie_czytaj,24945425',
+  'codetalent': 'https://www.gowork.pl/opinie_czytaj,27241905',
+  'er group': 'https://www.gowork.pl/opinie_czytaj,25067431',
+  'ludus ai': 'https://www.gowork.pl/opinie_czytaj,24701495',
+  'fetcherr': 'https://www.gowork.pl/opinie_czytaj,25973177',
+  'cosmose': 'https://www.gowork.pl/opinie_czytaj,21664371',
+  'pragmatike': 'https://www.gowork.pl/opinie_czytaj,21649389',
+  'meetup': 'https://www.gowork.pl/opinie_czytaj,24052617',
+  'squareone': 'https://www.gowork.pl/opinie_czytaj,600521',
+  'pathway': 'https://www.gowork.pl/opinie_czytaj,20748747',
+  'syncit ab': 'https://www.gowork.pl/opinie_czytaj,924',
+  'aifactory': 'https://www.gowork.pl/opinie_czytaj,21597592',
+  'cgfolks': 'https://www.gowork.pl/opinie_czytaj,59462',
+  'kpler': 'https://www.gowork.pl/opinie_czytaj,31263',
+  'projectup': 'https://www.gowork.pl/opinie_czytaj,24008155',
+  'connectis': 'https://www.gowork.pl/opinie_czytaj,291125',
+  'experis': 'https://www.gowork.pl/opinie_czytaj,586908',
+  'us3 consulting': 'https://www.gowork.pl/opinie_czytaj,24052617',
+  'neurons lab': 'https://www.gowork.pl/opinie_czytaj,24052617',
+};
 const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;      // 7 days for valid ratings
 const NULL_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000;       // 12 hours for failed lookups
 const DELAY_BETWEEN_COMPANIES_MS = 2000;
+const MAX_GOWORK_MS = 20 * 60 * 1000; // 20-minute safety budget for entire GoWork processing
 
 function normalizeCompanyName(name) {
   const SUFFIXES = /\b(sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|ltd\.?|limited|inc\.?|gmbh|sp\.?\s*j\.?|spółka|spolka|sp\.?\s*k\.?|group|polska|poland)\b/gi;
@@ -65,25 +100,42 @@ async function dismissCookieConsent(page) {
 const COMPANY_TECH_SUFFIXES = /\b(AI|Digital|Tech|Solutions|Software|Technologies|Consulting|Services|Engineering|Labs|Studio|Systems|Group|Hub|Europe|Global|Institute|Management|Performance|Operations|Analytics|Innovations|Platform|Network|Data|Cloud|Intelligent|Financial|Institutions|Strategy|Resources|Supply\s+Chain)\b/gi;
 
 function generateNameVariations(companyName) {
-  const name = companyName.trim();
-  const variations = [name];
+  let name = companyName.trim();
+  const variations = [];
 
-  // Variation 2: Strip common tech/business suffixes
-  const stripped = name.replace(COMPANY_TECH_SUFFIXES, '').replace(/\s+/g, ' ').trim();
-  if (stripped !== name && stripped.length >= 3) {
+  // Clean: strip trailing special chars, domain suffixes, Polish legal forms
+  let clean = name.replace(/[_.,;:]+$/, '').trim();
+  clean = clean.replace(/\.(com|ai|io|pl|eu|org)$/i, '').trim();
+  // Polish legal suffixes (case-insensitive via lowercase comparison)
+  const lowerClean = clean.toLowerCase();
+  const POLISH_LEGAL = /(sp\.?\s*z?\s*o\.?\s*o\.?|s\.?\s*a\.?|spółka.*odpowiedzialnością|prosta spółka akcyjna|spółka komandytowa|spółka z ograniczoną).*/g;
+  const legalMatch = lowerClean.match(POLISH_LEGAL);
+  const legalCleaned = legalMatch ? clean.slice(0, lowerClean.indexOf(legalMatch[0])).replace(/\s+/g, ' ').trim() : clean;
+
+  // Use the best cleaned version as primary
+  if (legalCleaned.length >= 3 && legalCleaned !== name) {
+    variations.push(legalCleaned);
+  }
+  if (clean !== name && clean !== legalCleaned && clean.length >= 2) {
+    variations.push(clean);
+  }
+  if (!variations.includes(name)) {
+    variations.push(name);
+  }
+
+  // Strip common tech/business suffixes
+  const stripped = variations[0].replace(COMPANY_TECH_SUFFIXES, '').replace(/\s+/g, ' ').trim();
+  if (stripped.length >= 3 && !variations.includes(stripped)) {
     variations.push(stripped);
   }
 
-  // Variation 3: First word only (if multi-word and ≥3 chars)
-  const words = name.split(/\s+/);
-  if (words.length > 1 && words[0].length >= 3) {
-    const firstWord = words[0];
-    if (!variations.includes(firstWord)) {
-      variations.push(firstWord);
-    }
+  // First word only (if multi-word and ≥3 chars)
+  const words = variations[0].split(/\s+/);
+  if (words.length > 1 && words[0].length >= 3 && !variations.includes(words[0])) {
+    variations.push(words[0]);
   }
 
-  return variations.slice(0, 3);
+  return variations.slice(0, 4);
 }
 
 /**
@@ -198,7 +250,9 @@ async function ddgSearch(query) {
     for (let i = 0; i < links.length; i++) {
       const href = $(links[i]).attr('href') || '';
       const realUrl = extractRealUrl(href);
-      if (realUrl.includes('gowork.pl/opinie_czytaj') || realUrl.includes('gowork.pl/opinie_o_pracodawcy')) {
+      // Accept any GoWork company page (has numeric ID), reject job listings
+      if (realUrl.includes('gowork.pl/') && /gowork\.pl\/.*\d{3,}/.test(realUrl)
+          && !realUrl.includes('/oferta-zewnetrzna/') && !realUrl.includes('/oferta/')) {
         return realUrl;
       }
     }
@@ -221,6 +275,7 @@ async function searchEngineGoworkUrl(companyName) {
   for (const query of queries) {
     const url = await ddgSearch(query);
     if (url) return url;
+    await new Promise(r => setTimeout(r, 2000)); // Delay between DDG queries to avoid rate limiting
   }
   return null;
 }
@@ -231,8 +286,37 @@ async function searchEngineGoworkUrl(companyName) {
  * Returns { rating, reviewCount, url, foundVia } or null.
  */
 async function searchAndExtractRating(page, companyName) {
+  // Tier 0: Check known GoWork URLs (bypasses DDG rate limiting)
   const variations = generateNameVariations(companyName);
+  const lookupKey = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+  const findKnown = (name) => {
+    const key = lookupKey(name);
+    if (KNOWN_GOWORK_URLS[key]) return KNOWN_GOWORK_URLS[key];
+    // Try first word as fallback (e.g. "PERSONIT sp. z o.o." → "personit")
+    const firstWord = key.split(' ')[0];
+    if (firstWord.length >= 3 && KNOWN_GOWORK_URLS[firstWord]) return KNOWN_GOWORK_URLS[firstWord];
+    return null;
+  };
+  for (const v of [companyName, ...variations]) {
+    const knownUrl = findKnown(v);
+    if (knownUrl) {
+      try {
+        console.log(`[gowork] "${companyName}" → using known URL: ${knownUrl}`);
+        await page.goto(knownUrl, { waitUntil: 'networkidle2', timeout: 15000 });
+        await new Promise(r => setTimeout(r, 2000));
+        await dismissCookieConsent(page);
+        const result = await extractRatingFromPage(page, knownUrl);
+        if (result) {
+          result.foundVia = 'known-url';
+          return result;
+        }
+      } catch (err) {
+        console.log(`[gowork] "${companyName}" → known URL failed: ${err.message}`);
+      }
+    }
+  }
 
+  // Tier 1: GoWork autocomplete with name variations
   for (const variation of variations) {
     try {
       const result = await attemptSearch(page, variation);
@@ -354,7 +438,8 @@ async function extractRatingFromPage(page, url) {
 
 /**
  * Fetch ratings for a list of company names.
- * Uses Puppeteer to search GoWork and extract ratings.
+ * Uses Puppeteer autocomplete + per-company DDG fallback.
+ * Batch limit + 20-min timeout ensure processing stays within the scrape interval.
  * Results are cached to avoid repeated lookups.
  */
 export async function fetchRatings(companyNames, batchLimit = Infinity) {
@@ -374,9 +459,9 @@ export async function fetchRatings(companyNames, batchLimit = Infinity) {
   let found = 0;
   let fallbackFound = 0;
   let browser = null;
+  const startTime = Date.now();
 
   try {
-    // Launch browser
     browser = await puppeteer.launch({
       headless: 'new',
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
@@ -411,6 +496,12 @@ export async function fetchRatings(companyNames, batchLimit = Infinity) {
       // Respect batch limit
       if (fetched >= batchLimit) {
         console.log(`[gowork] Reached batch limit (${batchLimit}), stopping`);
+        break;
+      }
+
+      // Time budget check
+      if (Date.now() - startTime > MAX_GOWORK_MS) {
+        console.log(`[gowork] Time budget exceeded (20min), stopping after ${fetched} companies`);
         break;
       }
 
@@ -454,8 +545,9 @@ export async function fetchRatings(companyNames, batchLimit = Infinity) {
     }
   }
 
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
   saveCache(cache);
-  console.log(`[gowork] Done: ${fetched} fetched (${found} rated, ${fallbackFound} via search fallback), ${cached} from cache, ${uniqueCompanies.length} total companies`);
+  console.log(`[gowork] Done in ${elapsed}s: ${fetched} fetched (${found} rated, ${fallbackFound} via search fallback), ${cached} from cache, ${uniqueCompanies.length} total companies`);
   return cache;
 }
 

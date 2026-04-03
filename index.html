@@ -56,6 +56,7 @@
           <label><input type="checkbox" value="interview"><span>Interview</span><span class="filter-count" data-count="status-interview"></span></label>
           <label><input type="checkbox" value="rejected"><span>Rejected</span><span class="filter-count" data-count="status-rejected"></span></label>
           <label><input type="checkbox" value="hidden"><span>Hidden</span><span class="filter-count" data-count="status-hidden"></span></label>
+          <label><input type="checkbox" value="expired"><span>Expired</span><span class="filter-count" data-count="status-expired"></span></label>
         </div>
       </div>
 
@@ -68,6 +69,19 @@
           <button class="source-toggle" data-source="rocketjobs" title="Rocket Jobs"><svg viewBox="0 0 100 50" width="45" height="22"><circle cx="25" cy="30" r="14" fill="none" stroke="#888" stroke-width="6"/><path d="M22 18l-3 8 5-3 5 3-3-8z" fill="#888"/><path d="M24 6l-2 12h4L24 6z" fill="#888"/><path d="M20 14l-4 2 3 4z" fill="#888"/><path d="M28 14l4 2-3 4z" fill="#888"/><text x="44" y="40" font-size="30" font-weight="800" font-family="Arial,Helvetica,sans-serif" fill="#888" letter-spacing="-1">RJ</text></svg></button>
           <button class="source-toggle" data-source="linkedin" title="LinkedIn"><svg viewBox="0 0 100 100" width="22" height="22"><rect x="2" y="2" width="96" height="96" rx="14" fill="#888"/><rect x="18" y="40" width="12" height="42" fill="#111"/><circle cx="24" cy="26" r="8" fill="#111"/><path d="M44 82V40h12v5c3-4 8-6 14-6 13 0 16 8 16 20v23H74V62c0-7-2-12-8-12-7 0-10 5-10 12v20H44z" fill="#111"/></svg></button>
           <button class="source-toggle" data-source="indeed" title="Indeed"><svg viewBox="0 0 100 100" width="22" height="22"><path d="M25 8c18-4 35 2 48 16" fill="none" stroke="#888" stroke-width="5" stroke-linecap="round"/><circle cx="55" cy="32" r="8" fill="#888"/><path d="M47 48h16v36c0 5-3 10-9 12-4 1-8 0-11-2l5-8c1 1 3 1 4 0 2-1 3-3 3-5V48z" fill="#888"/></svg></button>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Employer Rating</div>
+        <div class="filter-options" id="filterRating">
+          <label><input type="radio" name="minRating" value="" checked><span>Any</span></label>
+          <label><input type="radio" name="minRating" value="3.0"><span>3.0+</span></label>
+          <label><input type="radio" name="minRating" value="3.5"><span>3.5+</span></label>
+          <label><input type="radio" name="minRating" value="4.0"><span>4.0+</span></label>
+        </div>
+        <div class="filter-options" style="margin-top:4px">
+          <label><input type="checkbox" id="hideUnrated"><span>Hide unrated</span><span class="filter-count" data-count="rating-unrated"></span></label>
         </div>
       </div>
 
@@ -94,7 +108,17 @@
       <button class="tab" data-tab="runs">Run History</button>
       <button class="tab" data-tab="stats">Stats</button>
     </div>
-    <button class="filter-toggle" id="filterToggle" title="Filters">&#9776;</button>
+    <div class="tabs-right">
+      <input type="text" id="customQuery" class="custom-query-input"
+             placeholder="Custom search query..." title="Add extra search term to scrape">
+      <button class="btn-scrape" id="scrapeBtn" title="Scrape now">Scrape Now</button>
+      <span class="scrape-status" id="scrapeStatus"></span>
+      <div class="view-toggle">
+        <button class="view-btn active" data-view="table" title="Table view">&#9776;</button>
+        <button class="view-btn" data-view="cards" title="Card view">&#9638;</button>
+      </div>
+      <button class="filter-toggle" id="filterToggle" title="Filters">&#9881;</button>
+    </div>
   </nav>
 
   <main>
@@ -118,6 +142,7 @@
         </thead>
         <tbody id="jobsBody"></tbody>
       </table>
+      <div id="jobCards" class="job-cards-grid" style="display:none"></div>
       <div id="noResults" class="no-results" style="display:none">No jobs match your filters.</div>
     </section>
 
@@ -141,6 +166,11 @@
           <div class="form-group">
             <label for="profileSkills">Skills <span class="hint">(comma separated)</span></label>
             <textarea id="profileSkills" rows="3" placeholder="e.g. Python, PyTorch, LLM, NLP, RAG, SQL, Docker, AWS"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="profileSearchKeywords">Search Keywords <span class="hint">(comma separated — scrapers will search for these terms across all job portals)</span></label>
+            <textarea id="profileSearchKeywords" rows="2" placeholder="e.g. AI engineer, machine learning, data scientist, automation specialist, NLP"></textarea>
           </div>
 
           <div class="form-group">
@@ -171,6 +201,36 @@
           <div class="form-group">
             <label for="profileSummary">About / Experience Summary</label>
             <textarea id="profileSummary" rows="5" placeholder="Brief summary of your background, projects, and what you're looking for..."></textarea>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">Work History</h3>
+            <div id="workHistoryEntries"></div>
+            <button class="btn-secondary btn-add" onclick="addEntry('workHistory')">+ Add Position</button>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">Education</h3>
+            <div id="educationEntries"></div>
+            <button class="btn-secondary btn-add" onclick="addEntry('education')">+ Add Education</button>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">Key Projects</h3>
+            <div id="projectEntries"></div>
+            <button class="btn-secondary btn-add" onclick="addEntry('projects')">+ Add Project</button>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">Certifications</h3>
+            <div id="certEntries"></div>
+            <button class="btn-secondary btn-add" onclick="addEntry('certifications')">+ Add Certification</button>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">Languages</h3>
+            <div id="languageEntries"></div>
+            <button class="btn-secondary btn-add" onclick="addEntry('languages')">+ Add Language</button>
           </div>
 
           <button class="btn-primary" id="saveProfile">Save Profile & Re-score Jobs</button>
@@ -209,6 +269,9 @@
 
     <!-- Stats tab -->
     <section id="statsTab" class="tab-content">
+      <h3 class="section-title">Scraper Health</h3>
+      <div class="health-grid" id="scraperHealthGrid"></div>
+      <h3 class="section-title">Statistics</h3>
       <div class="stats-grid" id="statsGrid"></div>
     </section>
   </main>
@@ -218,6 +281,14 @@
     <div class="modal-content modal-wide">
       <button class="modal-close" id="coverLetterClose">&times;</button>
       <div id="coverLetterBody"></div>
+    </div>
+  </div>
+
+  <!-- CV generator modal -->
+  <div id="cvModal" class="modal" style="display:none">
+    <div class="modal-content modal-wide">
+      <button class="modal-close" onclick="closeCVModal()">&times;</button>
+      <div id="cvModalBody"></div>
     </div>
   </div>
 

@@ -1,0 +1,19 @@
+{
+  "name": "ai-job-hunter",
+  "version": "1.0.0",
+  "description": "AI Job Hunter - Warsaw job aggregator with real scraping",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "scrape": "node scrape.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.80.0",
+    "cheerio": "^1.0.0",
+    "dotenv": "^17.3.1",
+    "express": "^4.21.0",
+    "puppeteer": "^24.40.0",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2"
+  }
+}

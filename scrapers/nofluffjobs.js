@@ -1,0 +1,163 @@
+// NoFluffJobs scraper — uses their public API
+import * as cheerio from 'cheerio';
+import { isAIJob } from './keywords.js';
+
+const API_URL = 'https://nofluffjobs.com/api/posting';
+
+function mapExperience(seniority) {
+  if (!seniority) return 'mid';
+  const s = (Array.isArray(seniority) ? seniority[0] : seniority).toLowerCase();
+  if (s.includes('junior')) return 'junior';
+  if (s.includes('senior') || s.includes('expert')) return 'senior';
+  if (s.includes('trainee') || s.includes('intern')) return 'intern';
+  return 'mid';
+}
+
+function mapWorkType(location) {
+  if (!location) return 'hybrid';
+  const l = (typeof location === 'string' ? location : JSON.stringify(location)).toLowerCase();
+  if (l.includes('remote') || l.includes('fully remote')) return 'remote';
+  if (l.includes('hybrid')) return 'hybrid';
+  return 'onsite';
+}
+
+export async function scrape(config = {}) {
+  const results = [];
+  console.log('[nofluffjobs] Fetching offers...');
+
+  try {
+    // Try their search API — paginate through up to 10 pages
+    for (let page = 1; page <= 10; page++) {
+      const res = await fetch(`${API_URL}?page=${page}&limit=100&criteria=city%3Dwarszawa%20category%3Dartificial-intelligence,data`, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Accept': 'application/json'
+        }
+      });
+
+      if (!res.ok) {
+        if (page === 1) {
+          console.log('[nofluffjobs] API returned', res.status, '- trying HTML fallback...');
+          return await scrapeHTML();
+        }
+        console.log(`[nofluffjobs] API returned ${res.status} on page ${page} - stopping pagination`);
+        break;
+      }
+
+      const data = await res.json();
+      const postings = data.postings || data.results || data || [];
+      const postingsArray = Array.isArray(postings) ? postings : [];
+
+      if (postingsArray.length === 0) {
+        console.log(`[nofluffjobs] No more results on page ${page} - stopping pagination`);
+        break;
+      }
+
+      console.log(`[nofluffjobs] Page ${page}: processing ${postingsArray.length} postings...`);
+
+      for (const post of postingsArray) {
+        const title = post.title || post.name || '';
+        const skills = (post.tiles?.values || post.mulesoftSkills || post.technology || [])
+          .map(s => {
+            if (typeof s === 'string') return { name: s, level: null };
+            return { name: s.value || s.name || '', level: s.level || null };
+          });
+
+        if (!isAIJob(title, skills, '')) continue;
+
+        // Filter: only Warsaw-based or fully remote jobs
+        const places = post.location?.places || [];
+        const cities = places.map(p => (p.city || '').toLowerCase());
+        const isRemote = post.fullyRemote === true;
+        const isWarsaw = cities.some(c => c.includes('warszawa') || c.includes('warsaw'));
+        if (!isWarsaw && !isRemote) continue;
+
+        const salary = post.salary;
+        const displayCity = isWarsaw ? (places.find(p => (p.city||'').toLowerCase().includes('warszaw'))?.city || 'Warsaw') : 'Remote';
+        results.push({
+          title,
+          company: post.name || post.company?.name || '',
+          location: displayCity,
+          type: isRemote ? 'remote' : (post.location?.hybridDesc ? 'hybrid' : 'onsite'),
+          experience: mapExperience(post.seniority),
+          contractType: salary?.type === 'b2b' ? 'B2B' : 'UoP',
+          salaryMin: salary?.from || null,
+          salaryMax: salary?.to || null,
+          skills,
+          description: post.title || '',
+          url: `https://nofluffjobs.com/job/${post.url || post.id}`,
+          source: 'nofluffjobs',
+          postedDate: (() => {
+            const raw = post.posted || post.renewedAt;
+            if (!raw) return new Date().toISOString();
+            if (typeof raw === 'number') return new Date(raw).toISOString();
+            return raw;
+          })(),
+          scrapedAt: new Date().toISOString()
+        });
+      }
+
+      // 1s delay between pages to be polite
+      if (page < 10) await new Promise(r => setTimeout(r, 1000));
+    }
+
+    console.log(`[nofluffjobs] Found ${results.length} AI jobs`);
+  } catch (err) {
+    console.error('[nofluffjobs] Error:', err.message);
+    return await scrapeHTML();
+  }
+
+  return results;
+}
+
+async function scrapeHTML() {
+  const results = [];
+  try {
+    const res = await fetch('https://nofluffjobs.com/pl/praca-it/ai?criteria=city%3Dwarszawa', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept': 'text/html'
+      }
+    });
+
+    if (!res.ok) {
+      console.log('[nofluffjobs] HTML fallback failed:', res.status);
+      return results;
+    }
+
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    // Try to extract job listings from HTML
+    $('a[href*="/job/"], a[href*="/pl/job/"]').each((_, el) => {
+      const $el = $(el);
+      const title = $el.find('h3, .posting-title, .title').text().trim();
+      const company = $el.find('.company-name, .posting-company').text().trim();
+      const href = $el.attr('href') || '';
+
+      if (title && isAIJob(title, [], '')) {
+        results.push({
+          title,
+          company: company || 'Unknown',
+          location: 'Warsaw',
+          type: 'hybrid',
+          experience: 'mid',
+          contractType: 'B2B',
+          salaryMin: null,
+          salaryMax: null,
+          skills: [],
+          description: title,
+          url: href.startsWith('http') ? href : `https://nofluffjobs.com${href}`,
+          source: 'nofluffjobs',
+          postedDate: new Date().toISOString(),
+          scrapedAt: new Date().toISOString()
+        });
+      }
+    });
+
+    console.log(`[nofluffjobs] HTML fallback found ${results.length} AI jobs`);
+  } catch (err) {
+    console.error('[nofluffjobs] HTML fallback error:', err.message);
+  }
+  return results;
+}
