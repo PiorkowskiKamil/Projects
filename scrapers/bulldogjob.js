@@ -1,9 +1,92 @@
-// BulldogJob.pl scraper — server-rendered HTML
+// BulldogJob.pl scraper — reads __NEXT_DATA__ JSON embedded by Next.js SSR
+// Each listing page embeds props.pageProps.jobs with full structured data,
+// including title (position), company.name, salary, technologyTags, and experienceLevel.
+// This avoids fragile CSS selectors against hashed Tailwind class names.
 import * as cheerio from 'cheerio';
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
+
+/**
+ * Parse salary money string "28 000 - 32 000" → { min, max } in PLN integers.
+ * Bulldogjob uses space as thousands separator and " - " as range separator.
+ * Returns { min: null, max: null } when string is absent or unparseable.
+ */
+function parseSalaryMoney(money) {
+  if (!money) return { min: null, max: null };
+  // Strip all spaces (thousands separator), then split on dash surrounded by optional spaces
+  const cleaned = money.replace(/\s/g, '');
+  const parts = cleaned.split('-');
+  if (parts.length === 2) {
+    const min = parseInt(parts[0], 10);
+    const max = parseInt(parts[1], 10);
+    if (!isNaN(min) && !isNaN(max)) return { min, max };
+  }
+  if (parts.length === 1) {
+    const val = parseInt(parts[0], 10);
+    if (!isNaN(val)) return { min: val, max: val };
+  }
+  return { min: null, max: null };
+}
+
+/**
+ * Extract the embedded __NEXT_DATA__ JSON from a Bulldogjob listing page.
+ * Returns the parsed jobs array from props.pageProps.jobs, or [] on failure.
+ */
+function extractNextData(html) {
+  const marker = '__NEXT_DATA__';
+  const markerIdx = html.indexOf(marker);
+  if (markerIdx === -1) return [];
+
+  const start = html.indexOf('{', markerIdx);
+  if (start === -1) return [];
+
+  // Walk forward to find the matching closing brace
+  let depth = 0;
+  let end = -1;
+  for (let i = start; i < html.length && i < start + 600000; i++) {
+    if (html[i] === '{') depth++;
+    else if (html[i] === '}') {
+      depth--;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end === -1) return [];
+
+  try {
+    const data = JSON.parse(html.slice(start, end + 1));
+    return data?.props?.pageProps?.jobs || [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Map Bulldogjob experienceLevel string to normalised value.
+ */
+function mapExperience(level) {
+  switch ((level || '').toLowerCase()) {
+    case 'junior':  return 'junior';
+    case 'medium':  return 'mid';
+    case 'senior':  return 'senior';
+    case 'intern':  return 'intern';
+    case 'lead':    return 'lead';
+    default:        return 'mid';
+  }
+}
+
+/**
+ * Derive primary contract type from boolean flags.
+ */
+function mapContractType(job) {
+  if (job.contractB2b) return 'B2B';
+  if (job.contractEmployment) return 'Employment';
+  if (job.contractOther) return 'Other';
+  return 'B2B';
+}
 
 export async function scrape(config = {}) {
   const results = [];
+  const seenIds = new Set();
   console.log('[bulldogjob] Fetching offers...');
 
   const coreUrls = [
@@ -14,13 +97,11 @@ export async function scrape(config = {}) {
     const slug = config.customQuery.replace(/\s+/g, '-');
     coreUrls.push(`https://bulldogjob.pl/companies/jobs/s/city,Warszawa/skills,${slug}`);
   }
-  // User-specified search keywords from Profile
   for (const kw of (config.searchKeywords || [])) {
     const slug = kw.replace(/\s+/g, '-');
     coreUrls.push(`https://bulldogjob.pl/companies/jobs/s/city,Warszawa/skills,${slug}`);
   }
 
-  // Broader skill URLs — results that fail isAIJob() get flagged for LLM classification
   const broadUrls = config.wideNet ? [
     'https://bulldogjob.pl/companies/jobs/s/city,Warszawa/skills,Data-Engineering,Analytics,Automation,Robotics'
   ] : [];
@@ -30,6 +111,7 @@ export async function scrape(config = {}) {
 
   for (const baseUrl of searchUrls) {
     const isBroadUrl = !coreUrlSet.has(baseUrl);
+
     for (let page = 1; page <= 5; page++) {
       try {
         const url = page === 1 ? baseUrl : `${baseUrl}?page=${page}`;
@@ -46,93 +128,72 @@ export async function scrape(config = {}) {
         }
 
         const html = await res.text();
-        const $ = cheerio.load(html);
+        const jobs = extractNextData(html);
 
-        // BulldogJob uses job cards with links
-        const jobCards = $('a[href*="/companies/jobs/"]');
-        if (jobCards.length === 0) {
-          console.log(`[bulldogjob] No job cards on page ${page}, moving to next URL`);
+        if (jobs.length === 0) {
+          console.log(`[bulldogjob] No jobs in __NEXT_DATA__ on page ${page} of ${baseUrl}`);
           break;
         }
 
-        jobCards.each((_, el) => {
-          const $el = $(el);
-          const href = $el.attr('href') || '';
+        let newOnPage = 0;
+        for (const job of jobs) {
+          const id = job.id;
+          if (!id || seenIds.has(id)) continue;
 
-          // Skip non-job links
-          if (href.includes('/s/') || href === url) return;
+          const title = (job.position || '').trim();
+          const company = (job.company?.name || '').trim();
 
-          const title = $el.find('h3, .job-title, [class*="title"]').first().text().trim()
-            || $el.find('strong').first().text().trim();
-          const company = $el.find('.company-name, [class*="company"]').first().text().trim();
-          const skills = [];
-          $el.find('.badge, .tag, .skill, [class*="skill"], [class*="tech"]').each((_, s) => {
-            const skill = $(s).text().trim();
-            if (skill && skill.length < 30) skills.push({ name: skill, level: null });
-          });
+          if (!title) continue;
 
-          if (!title) return;
-          const aiMatch = isAIJob(title, skills, '');
-          if (!aiMatch && !isBroadUrl) return;
-          if (results.some(r => r.title === title && r.company === company)) return;
+          const aiMatch = isAIJob(title, [], '');
+          if (!aiMatch && !isBroadUrl) continue;
+
+          seenIds.add(id);
+
+          // Salary — money is "28 000 - 32 000", null when hidden or absent
+          const salaryVisible = job.denominatedSalaryLong && !job.denominatedSalaryLong.hidden;
+          const { min: salaryMin, max: salaryMax } = salaryVisible
+            ? parseSalaryMoney(job.denominatedSalaryLong.money)
+            : { min: null, max: null };
+
+          // Skills from technologyTags
+          const tagSkills = (job.technologyTags || []).map(t => ({ name: t, level: null }));
+          const skills = tagSkills.length > 0 ? tagSkills : extractSkills(title);
+
+          // Location — city field on card, fall back to Warsaw (our search filter)
+          const location = job.city || 'Warsaw';
+
+          // Remote / hybrid
+          const remoteOk = job.remote === true || job.environment?.remotePossible === true;
+          const type = remoteOk ? 'remote' : 'hybrid';
 
           const jobEntry = {
             title,
             company: company || 'Unknown',
-            location: 'Warsaw',
-            type: 'hybrid',
-            experience: 'mid',
-            contractType: 'B2B',
-            salaryMin: null,
-            salaryMax: null,
+            location,
+            type,
+            experience: mapExperience(job.experienceLevel),
+            contractType: mapContractType(job),
+            salaryMin,
+            salaryMax,
             skills,
             description: title,
-            url: href.startsWith('http') ? href : `https://bulldogjob.pl${href}`,
+            url: `https://bulldogjob.pl/companies/jobs/${id}`,
             source: 'bulldogjob',
             postedDate: new Date().toISOString(),
             scrapedAt: new Date().toISOString()
           };
+
           if (!aiMatch && isBroadUrl) jobEntry._needsClassification = true;
           results.push(jobEntry);
-        });
+          newOnPage++;
+        }
 
-        // Also try JSON-LD
-        $('script[type="application/ld+json"]').each((_, el) => {
-          try {
-            const data = JSON.parse($(el).html());
-            const items = data['@graph'] || (Array.isArray(data) ? data : [data]);
-            for (const item of items) {
-              if (item['@type'] !== 'JobPosting') continue;
-              const title = item.title || '';
-              const company = item.hiringOrganization?.name || '';
-              if (results.some(r => r.title === title && r.company === company)) continue;
-              const aiMatchLd = isAIJob(title, [], item.description || '');
-              if (!aiMatchLd && !isBroadUrl) continue;
+        console.log(`[bulldogjob] Page ${page}: ${newOnPage} new jobs (${jobs.length} total on page)`);
 
-              const ldEntry = {
-                title,
-                company,
-                location: item.jobLocation?.address?.addressLocality || 'Warsaw',
-                type: 'hybrid',
-                experience: 'mid',
-                contractType: 'B2B',
-                salaryMin: item.baseSalary?.value?.minValue || null,
-                salaryMax: item.baseSalary?.value?.maxValue || null,
-                skills: [],
-                description: (item.description || '').replace(/<[^>]+>/g, '').slice(0, 500),
-                url: item.url || href,
-                source: 'bulldogjob',
-                expiresAt: item.validThrough || null,
-                postedDate: item.datePosted || new Date().toISOString(),
-                scrapedAt: new Date().toISOString()
-              };
-              if (!aiMatchLd && isBroadUrl) ldEntry._needsClassification = true;
-              results.push(ldEntry);
-            }
-          } catch { /* ignore */ }
-        });
+        // Stop paginating if the page returned fewer than 50 results — last page
+        if (jobs.length < 50) break;
 
-        // Delay 1s between pages
         if (page < 5) await new Promise(r => setTimeout(r, 1000));
       } catch (err) {
         console.error('[bulldogjob] Error:', err.message);

@@ -1,4 +1,14 @@
 node_modules/
 .env
-data/*.json
-data/*.js
+backups/
+
+# Runtime data files (generated, not project assets)
+data/jobs.json
+data/runs.json
+data/company-ratings.json
+data/classification-cache.json
+data/errors/
+data/cvs/
+
+# Tracked project assets (kept intentionally):
+# data/mock-jobs.json, data/mock-jobs.js, data/source-logos.js

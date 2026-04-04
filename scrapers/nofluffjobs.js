@@ -1,6 +1,7 @@
 // NoFluffJobs scraper — uses their public API
 import * as cheerio from 'cheerio';
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
 
 const API_URL = 'https://nofluffjobs.com/api/posting';
 
@@ -23,10 +24,14 @@ function mapWorkType(location) {
 
 export async function scrape(config = {}) {
   const results = [];
+  const seenIds = new Set();
   console.log('[nofluffjobs] Fetching offers...');
 
   try {
-    // Try their search API — paginate through up to 10 pages
+    // Try their search API — paginate through up to 10 pages.
+    // NOTE: The API currently dumps the full dataset (20k+ records) in a single response
+    // regardless of page/limit params. We deduplicate by post ID and stop early when a
+    // page returns the full set (> 1000 items) since further pages would be identical.
     for (let page = 1; page <= 10; page++) {
       const res = await fetch(`${API_URL}?page=${page}&limit=100&criteria=city%3Dwarszawa%20category%3Dartificial-intelligence,data`, {
         headers: {
@@ -55,15 +60,30 @@ export async function scrape(config = {}) {
 
       console.log(`[nofluffjobs] Page ${page}: processing ${postingsArray.length} postings...`);
 
+      let newOnPage = 0;
       for (const post of postingsArray) {
+        // Deduplicate by post ID — API may return the same full set on every page
+        const postId = post.id || post.url;
+        if (postId) {
+          if (seenIds.has(postId)) continue;
+          seenIds.add(postId);
+        }
+        newOnPage++;
         const title = post.title || post.name || '';
-        const skills = (post.tiles?.values || post.mulesoftSkills || post.technology || [])
+        const descText = post.description || post.requirements || post.responsibilities || '';
+        const apiSkills = (post.tiles?.values || post.mulesoftSkills || post.technology || [])
           .map(s => {
             if (typeof s === 'string') return { name: s, level: null };
             return { name: s.value || s.name || '', level: s.level || null };
           });
+        const descSkills = extractSkills(`${title} ${descText}`);
+        const apiNames = new Set(apiSkills.map(s => s.name.toLowerCase()));
+        const skills = [
+          ...apiSkills,
+          ...descSkills.filter(s => !apiNames.has(s.name.toLowerCase()))
+        ];
 
-        if (!isAIJob(title, skills, '')) continue;
+        if (!isAIJob(title, skills, descText)) continue;
 
         // Filter: only Warsaw-based or fully remote jobs
         const places = post.location?.places || [];
@@ -84,7 +104,7 @@ export async function scrape(config = {}) {
           salaryMin: salary?.from || null,
           salaryMax: salary?.to || null,
           skills,
-          description: post.title || '',
+          description: descText,
           url: `https://nofluffjobs.com/job/${post.url || post.id}`,
           source: 'nofluffjobs',
           postedDate: (() => {
@@ -93,8 +113,18 @@ export async function scrape(config = {}) {
             if (typeof raw === 'number') return new Date(raw).toISOString();
             return raw;
           })(),
+          expiresAt: post.expiresAt || post.validUntil || null,
           scrapedAt: new Date().toISOString()
         });
+      }
+
+      console.log(`[nofluffjobs] Page ${page}: ${newOnPage} new unique postings processed`);
+
+      // If the API returned the full dataset in one shot (> 1000 items), all
+      // subsequent pages will be identical — no point paginating further.
+      if (postingsArray.length > 1000) {
+        console.log('[nofluffjobs] API returned full dataset in one page — stopping pagination');
+        break;
       }
 
       // 1s delay between pages to be polite
@@ -145,7 +175,7 @@ async function scrapeHTML() {
           contractType: 'B2B',
           salaryMin: null,
           salaryMax: null,
-          skills: [],
+          skills: extractSkills(title),
           description: title,
           url: href.startsWith('http') ? href : `https://nofluffjobs.com${href}`,
           source: 'nofluffjobs',

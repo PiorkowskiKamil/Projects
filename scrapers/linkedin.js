@@ -1,6 +1,73 @@
 // LinkedIn scraper — uses public job search (no auth required)
 import * as cheerio from 'cheerio';
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
+
+/**
+ * Parse a salary text string into a { min, max } object (PLN, monthly).
+ * LinkedIn cards show salary ranges like:
+ *   "15 000 – 25 000 PLN/miesiąc"
+ *   "15,000 - 25,000 PLN/mo"
+ *   "$80,000 - $120,000/yr"  (annual — converted to monthly)
+ * Returns { min: null, max: null } if nothing parseable is found.
+ */
+function parseSalaryText(text) {
+  if (!text) return { min: null, max: null };
+
+  const hasTys = /tys\.?/i.test(text);
+  const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(text);
+
+  // Strip currency symbols, whitespace, unit words (PLN, mies., tys., etc.) and stray dots
+  const cleaned = text
+    .replace(/\s/g, '')
+    .replace(/[zł$€£]/g, '')
+    .replace(/[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '')
+    .replace(/\./g, '');
+
+  // Try range first: two numbers separated by –, -, or ~
+  const rangeMatch = cleaned.match(/([\d,]+)[–\-~]([\d,]+)/);
+  if (rangeMatch) {
+    const parse = (s) => {
+      const parts = s.split(',');
+      if (parts.length === 1) return parseFloat(parts[0]);
+      if (parts[parts.length - 1].length === 3) return parseFloat(parts.join(''));
+      return parseFloat(parts.join('.'));
+    };
+    let min = parse(rangeMatch[1]);
+    let max = parse(rangeMatch[2]);
+
+    if (hasTys) { min *= 1000; max *= 1000; }
+    min = Math.round(min);
+    max = Math.round(max);
+    if (min < 500 && max < 500) { min = Math.round(min * 168); max = Math.round(max * 168); }
+    if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
+    return { min, max };
+  }
+
+  // Single value: "do 20 000 PLN" or "od 15 000 PLN" — set as min or max only
+  const singleMatch = cleaned.match(/([\d,]+)/);
+  if (singleMatch) {
+    const parse = (s) => {
+      const parts = s.split(',');
+      if (parts.length === 1) return parseFloat(parts[0]);
+      if (parts[parts.length - 1].length === 3) return parseFloat(parts.join(''));
+      return parseFloat(parts.join('.'));
+    };
+    let val = parse(singleMatch[1]);
+    if (hasTys) val *= 1000;
+    val = Math.round(val);
+    if (val < 500) val = Math.round(val * 168);
+    if (isAnnual) val = Math.round(val / 12);
+
+    const isDo = /\bdo\b/i.test(text);    // "do" = "up to" → it's the max
+    const isOd = /\bod\b/i.test(text);    // "od" = "from" → it's the min
+    if (isDo) return { min: null, max: val };
+    if (isOd) return { min: val, max: null };
+    return { min: val, max: val };        // single number, treat as both
+  }
+
+  return { min: null, max: null };
+}
 
 export async function scrape(config = {}) {
   const results = [];
@@ -77,6 +144,19 @@ export async function scrape(config = {}) {
           if (!aiMatch && !isBroadQuery) return;
           if (results.some(r => r.title === title && r.company === company)) return;
 
+          // Extract any extra text from the card (subtitle, metadata)
+          const cardText = $el.text().replace(/\s+/g, ' ').trim();
+
+          // Salary: LinkedIn card sometimes surfaces salary in a dedicated element.
+          // Multiple selector variants cover A/B changes LinkedIn has made over time.
+          const salaryRaw = (
+            $el.find('.job-search-card__salary-info').text().trim() ||
+            $el.find('.job-card-container__salary-info').text().trim() ||
+            $el.find('[class*="salary"]').first().text().trim() ||
+            ''
+          );
+          const salary = parseSalaryText(salaryRaw);
+
           const jobEntry = {
             title,
             company: company || 'Unknown',
@@ -84,13 +164,14 @@ export async function scrape(config = {}) {
             type: 'hybrid',
             experience: 'mid',
             contractType: 'UoP',
-            salaryMin: null,
-            salaryMax: null,
-            skills: [],
+            salaryMin: salary.min,
+            salaryMax: salary.max,
+            skills: extractSkills(`${title} ${cardText}`),
             description: title,
             url: link.split('?')[0] || 'https://linkedin.com/jobs',
             source: 'linkedin',
             postedDate: dateStr || new Date().toISOString(),
+            expiresAt: null, // LinkedIn does not expose expiry dates on public API
             scrapedAt: new Date().toISOString()
           };
           if (!aiMatch && isBroadQuery) jobEntry._needsClassification = true;

@@ -1,0 +1,863 @@
+{
+  "clusters": {
+    ".net": [
+      ".net",
+      ".net c#"
+    ],
+    "c#": [
+      "c#"
+    ],
+    "3d": [
+      "3d"
+    ],
+    "adobe creative suite": [
+      "adobe",
+      "adobe after effects",
+      "adobe illustrator",
+      "adobe photoshop",
+      "pakiet adobe creative cloud"
+    ],
+    "agile": [
+      "agile",
+      "scrum",
+      "kanban"
+    ],
+    "ai": [
+      "ai",
+      "ai / ml",
+      "ai agents",
+      "ai architecture",
+      "ai architectures",
+      "ai concepts",
+      "ai flows",
+      "ai services and apis",
+      "ai tools",
+      "ai – github copilot, chatgpt, claude, ll",
+      "ai/ml",
+      "artificial-intelligence",
+      "agentic ai",
+      "agentic ai / ai assistants",
+      "agentic process automation",
+      "genai",
+      "generative ai",
+      "generativeai"
+    ],
+    "airflow": [
+      "airflow",
+      "apache airflow",
+      "cloud composer",
+      "google cloud composer"
+    ],
+    "analytics": [
+      "analityka (google analytics, hotjar)",
+      "analiza danych",
+      "analytics",
+      "data analysis",
+      "data analytics",
+      "google analytics",
+      "network analytics"
+    ],
+    "android": [
+      "android"
+    ],
+    "angular": [
+      "angular"
+    ],
+    "ansible": [
+      "ansible"
+    ],
+    "apache beam": [
+      "apache beam"
+    ],
+    "apache kafka": [
+      "apache kafka",
+      "kafka"
+    ],
+    "apache spark": [
+      "apache spark",
+      "spark",
+      "spark sql",
+      "sparksql",
+      "pyspark"
+    ],
+    "api": [
+      "api",
+      "api testing",
+      "openai api",
+      "rest api",
+      "rest"
+    ],
+    "appium": [
+      "appium"
+    ],
+    "architecture": [
+      "architecture",
+      "architektura it (api, mikroserwisy, integracje)",
+      "enterprise architect",
+      "software architecture"
+    ],
+    "asp.net": [
+      "asp.net",
+      "blazor"
+    ],
+    "aws": [
+      "aws",
+      "aws sagemaker",
+      "aws services"
+    ],
+    "azure": [
+      "azure",
+      "azure / aws / gcp",
+      "azure ai",
+      "azure ai foundry",
+      "azure ai search",
+      "azure api management",
+      "azure cloud",
+      "azure data factory",
+      "azure data services",
+      "azure databricks",
+      "azure devops",
+      "azure machine learning",
+      "azure ml",
+      "azure openai",
+      "azure sdk",
+      "azure storage",
+      "azure virtual desktop",
+      "microsoft azure",
+      "microsoft azure cloud"
+    ],
+    "b2b marketing": [
+      "b2b marketing",
+      "sprzedaż b2b",
+      "sprzedaż konsultacyjna",
+      "sprzedaż usług it"
+    ],
+    "bash": [
+      "bash",
+      "powershell"
+    ],
+    "big data": [
+      "big data",
+      "big data architecture"
+    ],
+    "bigquery": [
+      "bigquery",
+      "bigquery,",
+      "google bigquery"
+    ],
+    "bing ads": [
+      "bing ads"
+    ],
+    "blockchain": [
+      "blockchain"
+    ],
+    "bootstrap": [
+      "bootstrap"
+    ],
+    "bpm": [
+      "bpm",
+      "bpmn",
+      "business process modeling notation (bpmn)"
+    ],
+    "branding": [
+      "branding"
+    ],
+    "business analysis": [
+      "business analysis",
+      "business-analyst",
+      "analiza biznesowa"
+    ],
+    "business intelligence": [
+      "business-intelligence"
+    ],
+    "canvas": [
+      "canvas apps"
+    ],
+    "canva": [
+      "canva"
+    ],
+    "cdp": [
+      "cdp",
+      "narzędzia klasy ma/cdp"
+    ],
+    "celery": [
+      "celery",
+      "sidekiq"
+    ],
+    "chatgpt": [
+      "chatgpt",
+      "claude ai",
+      "claude"
+    ],
+    "ci/cd": [
+      "ci/cd",
+      "ci/cd & golden paths"
+    ],
+    "cloud": [
+      "cloud",
+      "cloud computing"
+    ],
+    "cloud dataflow": [
+      "cloud dataflow",
+      "dataflow",
+      "cloud run",
+      "google cloud run"
+    ],
+    "collaboration": [
+      "collaboration",
+      "collaboration with dev"
+    ],
+    "communication": [
+      "communication skills",
+      "skuteczna komunikacja"
+    ],
+    "computer vision": [
+      "computer vision",
+      "machine vision"
+    ],
+    "confluence": [
+      "confluence",
+      "atlassian confluence"
+    ],
+    "content marketing": [
+      "content marketing",
+      "copywriting"
+    ],
+    "coordination": [
+      "coordination"
+    ],
+    "copilot": [
+      "copilot",
+      "github copilot"
+    ],
+    "crm": [
+      "crm"
+    ],
+    "css": [
+      "css",
+      "css3",
+      "scss"
+    ],
+    "cypress": [
+      "cypress"
+    ],
+    "data engineering": [
+      "data engineering"
+    ],
+    "data migration": [
+      "data migration"
+    ],
+    "data modeling": [
+      "data modeling"
+    ],
+    "data pipelines": [
+      "data pipelines"
+    ],
+    "data quality": [
+      "data quality"
+    ],
+    "data science": [
+      "data science"
+    ],
+    "data visualization": [
+      "data visualization",
+      "looker studio",
+      "tableau"
+    ],
+    "data warehouse": [
+      "data warehouse",
+      "data warehouse (dw)"
+    ],
+    "databricks": [
+      "databricks",
+      "azure databricks"
+    ],
+    "dataverse": [
+      "dataverse"
+    ],
+    "ddd": [
+      "ddd"
+    ],
+    "deep learning": [
+      "deep learning",
+      "dl"
+    ],
+    "design patterns": [
+      "design patterns"
+    ],
+    "devexpress": [
+      "devexpress"
+    ],
+    "devops": [
+      "devops",
+      "devops tools"
+    ],
+    "django": [
+      "django"
+    ],
+    "docker": [
+      "docker"
+    ],
+    "e-commerce": [
+      "e-commerce"
+    ],
+    "email marketing": [
+      "e-mail marketing"
+    ],
+    "embeddings": [
+      "embeddings"
+    ],
+    "english": [
+      "english",
+      "en"
+    ],
+    "entity resolution": [
+      "entity resolution"
+    ],
+    "etl": [
+      "etl",
+      "etl/elt",
+      "elt"
+    ],
+    "excel": [
+      "excel",
+      "microsoft excel",
+      "ms excel"
+    ],
+    "fastapi": [
+      "fast api",
+      "fastapi"
+    ],
+    "figma": [
+      "figma"
+    ],
+    "finops": [
+      "finops"
+    ],
+    "firewall": [
+      "firewall",
+      "firewalls"
+    ],
+    "flask": [
+      "flask",
+      "flask / connexion (openapi)"
+    ],
+    "flink": [
+      "flink"
+    ],
+    "forecasting": [
+      "forecasting"
+    ],
+    "french": [
+      "french"
+    ],
+    "frontend": [
+      "frontend"
+    ],
+    "fullstack": [
+      "fullstack"
+    ],
+    "gcp": [
+      "gcp",
+      "google cloud platform"
+    ],
+    "gemini": [
+      "gemini"
+    ],
+    "git": [
+      "git",
+      "git-based workflows & automation"
+    ],
+    "github": [
+      "github",
+      "github actions"
+    ],
+    "gitlab": [
+      "gitlab"
+    ],
+    "gitops": [
+      "gitops"
+    ],
+    "go": [
+      "go",
+      "golang"
+    ],
+    "google ads": [
+      "google ads",
+      "search ads 360"
+    ],
+    "graphrag": [
+      "graphrag"
+    ],
+    "growth strategy": [
+      "growth strategy"
+    ],
+    "hadoop": [
+      "hadoop"
+    ],
+    "hive": [
+      "hive"
+    ],
+    "html": [
+      "html",
+      "html5"
+    ],
+    "hubspot": [
+      "hubspot"
+    ],
+    "hugging face": [
+      "hugging face"
+    ],
+    "iac": [
+      "iac"
+    ],
+    "iam": [
+      "iam"
+    ],
+    "informatica": [
+      "informatica"
+    ],
+    "ios": [
+      "ios"
+    ],
+    "iot": [
+      "iot",
+      "iiot"
+    ],
+    "java": [
+      "java"
+    ],
+    "javascript": [
+      "javascript",
+      "js"
+    ],
+    "jenkins": [
+      "jenkins"
+    ],
+    "jira": [
+      "jira",
+      "atlassian jira",
+      "zephyr"
+    ],
+    "json": [
+      "json"
+    ],
+    "kubernetes": [
+      "k8s",
+      "kubernetes",
+      "kubernates"
+    ],
+    "kotlin": [
+      "kotlin"
+    ],
+    "langchain": [
+      "langchain",
+      "langchain / langflow"
+    ],
+    "large language models": [
+      "large language models",
+      "llm"
+    ],
+    "linkedin": [
+      "linkedin",
+      "linkedin ads"
+    ],
+    "linux": [
+      "linux",
+      "linux (debian)",
+      "rhel"
+    ],
+    "liquid": [
+      "liquid"
+    ],
+    "looker studio": [
+      "looker studio"
+    ],
+    "machine learning": [
+      "machine learning",
+      "ml",
+      "ml/ai",
+      "uczenie maszynowe"
+    ],
+    "make": [
+      "make",
+      "zapier",
+      "n8n"
+    ],
+    "manual testing": [
+      "manual testing"
+    ],
+    "mapreduce": [
+      "mapreduce"
+    ],
+    "marketing": [
+      "marketing",
+      "digital marketing",
+      "performance marketing",
+      "paid social"
+    ],
+    "material design": [
+      "material design"
+    ],
+    "mathematical modeling": [
+      "mathematical modeling"
+    ],
+    "matplotlib": [
+      "matplotlib"
+    ],
+    "maven": [
+      "maven"
+    ],
+    "mcp": [
+      "mcp",
+      "fastmcp"
+    ],
+    "mendix": [
+      "mendix"
+    ],
+    "meta ads": [
+      "meta ads"
+    ],
+    "microsoft fabric": [
+      "microsoft fabric",
+      "ms fabric"
+    ],
+    "microsoft office": [
+      "microsoft office",
+      "ms office"
+    ],
+    "microsoft teams": [
+      "microsoft teams"
+    ],
+    "microservices": [
+      "microservices"
+    ],
+    "mlflow": [
+      "mlflow"
+    ],
+    "mlops": [
+      "mlops"
+    ],
+    "mobile testing": [
+      "mobile testing"
+    ],
+    "mongodb": [
+      "mongodb",
+      "mongodb/oracledb"
+    ],
+    "motion design": [
+      "motion design",
+      "montaż wideo"
+    ],
+    "mysql": [
+      "mysql"
+    ],
+    "natural language processing": [
+      "natural language processing",
+      "nlp",
+      "nlp/ocr"
+    ],
+    "next.js": [
+      "next.js"
+    ],
+    "node.js": [
+      "node.js"
+    ],
+    "nosql": [
+      "nosql"
+    ],
+    "numpy": [
+      "numpy"
+    ],
+    "openai": [
+      "openai",
+      "openai codex",
+      "gpt-40"
+    ],
+    "orm": [
+      "orm"
+    ],
+    "outbound": [
+      "outbound"
+    ],
+    "pandas": [
+      "pandas"
+    ],
+    "php": [
+      "php"
+    ],
+    "pinterest ads": [
+      "pinterest ads"
+    ],
+    "playwright": [
+      "playwright"
+    ],
+    "polish": [
+      "polish",
+      "pl"
+    ],
+    "postgresql": [
+      "postgresql"
+    ],
+    "postman": [
+      "postman",
+      "swagger",
+      "soapui"
+    ],
+    "power apps": [
+      "power apps",
+      "canvas apps"
+    ],
+    "power automate": [
+      "power automate"
+    ],
+    "power bi": [
+      "power bi"
+    ],
+    "power platform": [
+      "power platform"
+    ],
+    "product management": [
+      "product management",
+      "product owner",
+      "product-management"
+    ],
+    "programming": [
+      "programowanie"
+    ],
+    "prompt engineering": [
+      "prompt engineering"
+    ],
+    "project management": [
+      "project management",
+      "project-manager",
+      "zarządzanie projektami"
+    ],
+    "pyarrow": [
+      "pydantic"
+    ],
+    "pyspike": [
+      "pyspark"
+    ],
+    "pytorch": [
+      "pytorch"
+    ],
+    "python": [
+      "python",
+      "python 3.12",
+      "python 3.x",
+      "pyton",
+      "pyhon"
+    ],
+    "qa": [
+      "qa",
+      "qa engineer"
+    ],
+    "rabbitmq": [
+      "rabbitmq"
+    ],
+    "rag": [
+      "rag"
+    ],
+    "rails": [
+      "rails",
+      "ruby on rails",
+      "ror"
+    ],
+    "react": [
+      "react",
+      "react native"
+    ],
+    "reddit": [
+      "reddit"
+    ],
+    "redis": [
+      "redis"
+    ],
+    "redux": [
+      "redux"
+    ],
+    "regression analysis": [
+      "understanding of regression analysis"
+    ],
+    "requirements": [
+      "defining product requirements"
+    ],
+    "rest": [
+      "rest",
+      "soap"
+    ],
+    "rfp": [
+      "rfp (request of proposal)"
+    ],
+    "risk": [
+      "risk",
+      "ryzyko"
+    ],
+    "roi": [
+      "roi"
+    ],
+    "rpa": [
+      "rpa",
+      "automation",
+      "automation / robotics",
+      "process automation",
+      "workflow automation"
+    ],
+    "ruby": [
+      "ruby"
+    ],
+    "russian": [
+      "russian"
+    ],
+    "s/4hana": [
+      "s/4hana"
+    ],
+    "saas": [
+      "saas"
+    ],
+    "salesforce": [
+      "salesforce"
+    ],
+    "sap": [
+      "sap",
+      "sap btp",
+      "sap/apo"
+    ],
+    "sas": [
+      "sas"
+    ],
+    "scala": [
+      "scala"
+    ],
+    "sdlc": [
+      "sdlc"
+    ],
+    "security": [
+      "security",
+      "security & access control"
+    ],
+    "selenium": [
+      "selenium"
+    ],
+    "seo": [
+      "seo"
+    ],
+    "servicenow": [
+      "servicenow"
+    ],
+    "snapchat": [
+      "snapchat"
+    ],
+    "snowflake": [
+      "snowflake"
+    ],
+    "social media": [
+      "social media"
+    ],
+    "solidity": [
+      "solidity"
+    ],
+    "sourcing": [
+      "sourcing"
+    ],
+    "stable diffusion": [
+      "stable diffusion"
+    ],
+    "stakeholder management": [
+      "stakeholder management"
+    ],
+    "statistical modeling": [
+      "statistical modeling",
+      "practical experience in statistical modelling"
+    ],
+    "statistics": [
+      "degree in statistics",
+      "applied",
+      "practical experience in statistics"
+    ],
+    "streamlit": [
+      "streamlit"
+    ],
+    "tableau": [
+      "tableau"
+    ],
+    "talend": [
+      "talend"
+    ],
+    "team leadership": [
+      "team leadership",
+      "team management"
+    ],
+    "teamcity": [
+      "teamcity"
+    ],
+    "tensorflow": [
+      "tensorflow"
+    ],
+    "teradata": [
+      "teradata"
+    ],
+    "terraform": [
+      "terraform"
+    ],
+    "test automation": [
+      "test automation"
+    ],
+    "testing": [
+      "testing",
+      "web app testing"
+    ],
+    "testrail": [
+      "testrail"
+    ],
+    "tiktok ads": [
+      "tiktok ads"
+    ],
+    "typescript": [
+      "typescript"
+    ],
+    "ukrainian": [
+      "ukrainian"
+    ],
+    "uml": [
+      "uml"
+    ],
+    "unreal engine": [
+      "unreal engine"
+    ],
+    "user stories": [
+      "user stories"
+    ],
+    "ux/ui": [
+      "ux/ui"
+    ],
+    "vector database": [
+      "vector database",
+      "delta lake"
+    ],
+    "vertex ai": [
+      "vertex ai"
+    ],
+    "visual studio": [
+      "visual studio"
+    ],
+    "vue.js": [
+      "vue.js"
+    ],
+    "wcag": [
+      "wcag"
+    ],
+    "webcon": [
+      "webcon"
+    ],
+    "wordpress": [
+      "wordpress"
+    ],
+    "youtube ads": [
+      "youtube ads"
+    ]
+  },
+  "generatedAt": "2026-04-04T11:53:04.935Z",
+  "skillHash": "369a19a0f951cc4f2e638bc469ac4c4b"
+}

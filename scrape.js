@@ -17,6 +17,20 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = join(__dirname, 'data', 'jobs.json');
 const RUNS_PATH = join(__dirname, 'data', 'runs.json');
 
+// ── SSE for live scrape progress ──────────────────────────────
+const scrapeSSEClients = new Set();
+export function addScrapeSSEClient(res) {
+  scrapeSSEClients.add(res);
+  res.on('close', () => scrapeSSEClients.delete(res));
+}
+function emitScrapeProgress(event) {
+  const data = JSON.stringify(event);
+  for (const client of scrapeSSEClients) {
+    try { client.write(`data: ${data}\n\n`); }
+    catch { scrapeSSEClients.delete(client); }
+  }
+}
+
 // ── Senior title detection ─────────────────────────────────────
 const SENIOR_TITLE_PATTERNS = /\b(senior|lead|principal|staff|head\s+of|director|vp\b|vice\s+president)\b/i;
 const JUNIOR_TITLE_PATTERNS = /\b(junior|intern|trainee|entry[\s-]level|graduate)\b/i;
@@ -90,7 +104,7 @@ function normalizeUrl(url) {
   if (!url) return '';
   try {
     const u = new URL(url);
-    return u.pathname.replace(/\/+$/, '').toLowerCase();
+    return (u.hostname + u.pathname).replace(/\/+$/, '').toLowerCase();
   } catch { return ''; }
 }
 
@@ -270,6 +284,9 @@ export async function runScrape(sourceFilter, config = {}) {
   const runResults = [];
 
   // Run all scrapers in parallel (with single retry on failure)
+  emitScrapeProgress({ type: 'scrape_start', scrapers: scrapers.map(s => s.name), total: scrapers.length });
+
+  let completedCount = 0;
   const results = await Promise.allSettled(
     scrapers.map(async ({ name, fn }) => {
       const start = Date.now();
@@ -277,17 +294,24 @@ export async function runScrape(sourceFilter, config = {}) {
         const jobs = await fn(config);
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         console.log(`[${name}] Completed in ${elapsed}s — ${jobs.length} raw results`);
+        completedCount++;
+        emitScrapeProgress({ type: 'scraper_done', name, found: jobs.length, status: 'completed', elapsed, completed: completedCount, total: scrapers.length });
         return { name, jobs, status: 'completed' };
       } catch (err) {
         console.warn(`[${name}] FAILED (attempt 1): ${err.message} — retrying in 5s...`);
+        emitScrapeProgress({ type: 'scraper_retrying', name, error: err.message });
         await new Promise(r => setTimeout(r, 5000));
         try {
           const jobs = await fn(config);
           const elapsed = ((Date.now() - start) / 1000).toFixed(1);
           console.log(`[${name}] Completed on retry in ${elapsed}s — ${jobs.length} raw results`);
+          completedCount++;
+          emitScrapeProgress({ type: 'scraper_done', name, found: jobs.length, status: 'completed', elapsed, retry: true, completed: completedCount, total: scrapers.length });
           return { name, jobs, status: 'completed' };
         } catch (retryErr) {
           console.error(`[${name}] FAILED (attempt 2):`, retryErr.message);
+          completedCount++;
+          emitScrapeProgress({ type: 'scraper_done', name, found: 0, status: 'failed', error: retryErr.message, completed: completedCount, total: scrapers.length });
           return { name, jobs: [], status: 'failed', error: retryErr.message };
         }
       }
@@ -447,6 +471,8 @@ export async function runScrape(sourceFilter, config = {}) {
   console.log(`Total jobs in database: ${mergedJobs.length}`);
   console.log(`Data saved to ${DATA_PATH}\n`);
 
+  emitScrapeProgress({ type: 'scrape_complete', newJobs: allNewJobs.length, totalJobs: mergedJobs.length });
+
   return { newJobs: allNewJobs.length, totalJobs: mergedJobs.length, runs: runResults };
 }
 
@@ -455,3 +481,20 @@ const scriptArg = process.argv[1] || '';
 if (scriptArg.replace(/\\/g, '/').endsWith('scrape.js')) {
   runScrape().catch(console.error);
 }
+
+// ── Exports for testing ──────────────────────────────────────
+export {
+  normalizeTitle,
+  normalizeCompany,
+  normalizeTitleSemantic,
+  normalizeUrl,
+  companiesMatch,
+  findDuplicate,
+  jobRichness,
+  normalizeSalary,
+  buildSalaryModel,
+  addEstimatedSalary,
+  isSeniorByTitle,
+  SALARY_ESTIMATES,
+  TITLE_SYNONYMS,
+};

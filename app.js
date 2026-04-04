@@ -9,12 +9,32 @@
 
 // Helper: extract skill name from string or {name, level} object
 const skillName = (s) => typeof s === 'string' ? s : (s?.name || '');
+const norm = (s) => (s || '').trim().toLowerCase();
+const langRank = { native: 4, fluent: 3, intermediate: 2, basic: 1 };
+const profWeights = { expert: 1.15, proficient: 1.0, familiar: 0.75, learning: 0.5 };
+function migrateSkills(skills) {
+  if (!Array.isArray(skills)) return [];
+  return skills.map(s => typeof s === 'string' ? { name: s, level: 'proficient' } : s);
+}
 
 let jobs = [];
 let runs = [];
 let bookmarks = new Set();
 let profile = {};
 let genLanguage = 'en';
+let aiSkillClusters = null; // LLM-generated skill clusters, loaded on demand
+
+// ── Debounce utility ───────────────────────────────────────────
+function debounce(fn, ms) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+// ── Pagination ─────────────────────────────────────────────────
+let visibleCount = 50;
 
 // ── Persistence (localStorage) ──────────────────────────────────
 const STORAGE_KEY = 'ai-job-hunter';
@@ -22,7 +42,12 @@ const STORAGE_KEY = 'ai-job-hunter';
 const DEFAULT_PROFILE = {
   name: 'Jan Kowalski',
   title: 'ML Engineer',
-  skills: ['Python', 'PyTorch', 'TensorFlow', 'NLP', 'LLM', 'RAG', 'SQL', 'Docker', 'Kubernetes', 'AWS', 'MLOps', 'Scikit-learn', 'Pandas'],
+  skills: [
+    { name: 'Python', level: 'expert' }, { name: 'PyTorch', level: 'proficient' }, { name: 'TensorFlow', level: 'proficient' },
+    { name: 'NLP', level: 'proficient' }, { name: 'LLM', level: 'proficient' }, { name: 'RAG', level: 'familiar' },
+    { name: 'SQL', level: 'proficient' }, { name: 'Docker', level: 'familiar' }, { name: 'Kubernetes', level: 'familiar' },
+    { name: 'AWS', level: 'familiar' }, { name: 'MLOps', level: 'familiar' }, { name: 'Scikit-learn', level: 'proficient' }, { name: 'Pandas', level: 'proficient' }
+  ],
   experience: 'mid',
   preferredType: 'hybrid',
   minSalary: 18000,
@@ -50,6 +75,7 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     bookmarks = new Set(saved.bookmarks || []);
     profile = { ...DEFAULT_PROFILE, ...(saved.profile || {}) };
+    profile.skills = migrateSkills(profile.skills);
     if (saved.jobStates) {
       for (const job of jobs) {
         const s = saved.jobStates[job.id];
@@ -62,7 +88,11 @@ function loadState() {
           if (s.interviewAt) job.interviewAt = s.interviewAt;
           if (s.rejectedAt) job.rejectedAt = s.rejectedAt;
           if (s.coverLetter) job.coverLetter = s.coverLetter;
+          if (s.coverLetterLang) job.coverLetterLang = s.coverLetterLang;
           if (s.interviewPrep) job.interviewPrep = s.interviewPrep;
+          if (s.generatedCV) job.generatedCV = s.generatedCV;
+          if (s.generatedCVLang) job.generatedCVLang = s.generatedCVLang;
+          if (s.generatedCVPdf) job.generatedCVPdf = s.generatedCVPdf;
         }
       }
     }
@@ -79,7 +109,11 @@ function saveState() {
     if (job.interviewAt) state.interviewAt = job.interviewAt;
     if (job.rejectedAt) state.rejectedAt = job.rejectedAt;
     if (job.coverLetter) state.coverLetter = job.coverLetter;
+    if (job.coverLetterLang) state.coverLetterLang = job.coverLetterLang;
     if (job.interviewPrep) state.interviewPrep = job.interviewPrep;
+    if (job.generatedCV) state.generatedCV = job.generatedCV;
+    if (job.generatedCVLang) state.generatedCVLang = job.generatedCVLang;
+    if (job.generatedCVPdf) state.generatedCVPdf = job.generatedCVPdf;
     jobStates[job.id] = state;
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -93,13 +127,23 @@ function saveState() {
 function loadProfileForm() {
   document.getElementById('profileName').value = profile.name || '';
   document.getElementById('profileTitle').value = profile.title || '';
-  document.getElementById('profileSkills').value = (profile.skills || []).join(', ');
+  renderSkillEntries();
   document.getElementById('profileSearchKeywords').value = (profile.searchKeywords || []).join(', ');
   document.getElementById('profileDiscordWebhook').value = profile.discordWebhook || '';
   document.getElementById('profileExperience').value = profile.experience || 'mid';
   document.getElementById('profilePreferredType').value = profile.preferredType || 'any';
   document.getElementById('profileMinSalary').value = profile.minSalary || '';
   document.getElementById('profileSummary').value = profile.summary || '';
+  // Photo
+  const photoPreview = document.getElementById('photoPreview');
+  const removeBtn = document.getElementById('removePhoto');
+  if (profile.photo) {
+    photoPreview.innerHTML = `<img src="${profile.photo}" alt="Profile photo">`;
+    if (removeBtn) removeBtn.style.display = 'inline-block';
+  } else {
+    photoPreview.innerHTML = 'No photo';
+    if (removeBtn) removeBtn.style.display = 'none';
+  }
   renderWorkEntries();
   renderEducationEntries();
   renderProjectEntries();
@@ -125,8 +169,7 @@ function saveProfile() {
   profile = {
     name: document.getElementById('profileName').value.trim(),
     title: document.getElementById('profileTitle').value.trim(),
-    skills: document.getElementById('profileSkills').value
-      .split(',').map(s => s.trim()).filter(Boolean),
+    skills: collectEntries('skillEntries', ['name', 'level']),
     searchKeywords: document.getElementById('profileSearchKeywords').value
       .split(',').map(s => s.trim()).filter(Boolean),
     discordWebhook: document.getElementById('profileDiscordWebhook').value.trim(),
@@ -138,7 +181,8 @@ function saveProfile() {
     education: collectEntries('educationEntries', ['institution', 'degree', 'from', 'to']),
     projects: collectEntries('projectEntries', ['name', 'techStack', 'description', 'link']),
     certifications: collectEntries('certEntries', ['name', 'issuer', 'date']),
-    languages: collectEntries('languageEntries', ['language', 'level'])
+    languages: collectEntries('languageEntries', ['language', 'level']),
+    photo: profile.photo || null
   };
   scoreAllJobs();
   saveState();
@@ -196,6 +240,76 @@ function boostCompany(company) {
   }
 }
 
+// ── Outsourcing / staffing firm detection ─────────────────────
+
+const KNOWN_OUTSOURCING_FIRMS = new Set([
+  // Global staffing/outsourcing
+  'hays', 'randstad', 'adecco', 'manpower', 'manpowergroup', 'michael page',
+  'robert half', 'kelly services', 'gi group', 'synergie', 'page personnel',
+  'hudson', 'harvey nash', 'modis', 'experis', 'sprint', 'staffigo',
+  // Polish market
+  'devire', 'antal', 'grafton recruitment', 'cpl', 'otto workforce',
+  'job impulse', 'praca.pl', 'golden line', 'it kontrakt', 'sii',
+  'luxoft', 'epam', 'infosys', 'wipro', 'tcs', 'hcl', 'cognizant',
+  'capgemini', 'accenture', 'atos', 'dxc technology', 'globant',
+  'endava', 'n-ix', 'intellias', 'sigma software', 'ciklum',
+  'stefanini', 'softserve', 'modus create', 'nearform',
+  // Body leasing / consulting
+  'teamquest', 'sollers consulting', 'it talents', 'talent place',
+  'people force', 'natek', 'brunel', 'computer futures', 'hitachi vantara',
+  'req recruitment', 'it contracting', 'talent alpha'
+]);
+
+const OUTSOURCING_NAME_PATTERNS = [
+  /outsourc/i, /staffing/i, /recruitment/i, /rekrutac/i,
+  /consulting group/i, /body ?leasing/i, /staff ?augmentation/i,
+  /talent ?acqui/i, /hr ?partner/i, /personnel/i
+];
+
+const OUTSOURCING_DESC_PATTERNS = [
+  /for (our|a) client/i, /dla (naszego|swojego) klienta/i,
+  /on behalf of/i, /w imieniu/i,
+  /body ?leasing/i, /staff ?augmentation/i,
+  /outsourcing/i, /we are (looking|searching|hiring) for our client/i,
+  /szukamy .* dla (naszego )?klienta/i,
+  /undisclosed client/i, /confidential client/i,
+  /rekrutujemy dla/i
+];
+
+function detectOutsourcing(job) {
+  const company = (job.company || '').toLowerCase().trim();
+  const desc = (job.description || '').toLowerCase();
+
+  // 1. Known firm list
+  if (KNOWN_OUTSOURCING_FIRMS.has(company)) return { isOutsourcing: true, confidence: 'high', reason: 'known firm' };
+  // Partial match (company name contains known firm)
+  for (const firm of KNOWN_OUTSOURCING_FIRMS) {
+    if (company.includes(firm) || firm.includes(company)) {
+      return { isOutsourcing: true, confidence: 'high', reason: 'known firm' };
+    }
+  }
+
+  // 2. Company name patterns
+  for (const pattern of OUTSOURCING_NAME_PATTERNS) {
+    if (pattern.test(company)) {
+      return { isOutsourcing: true, confidence: 'medium', reason: 'name pattern' };
+    }
+  }
+
+  // 3. Description keywords
+  if (desc.length > 50) {
+    const matches = OUTSOURCING_DESC_PATTERNS.filter(p => p.test(desc));
+    if (matches.length >= 2) {
+      return { isOutsourcing: true, confidence: 'high', reason: 'description' };
+    }
+    if (matches.length === 1) {
+      return { isOutsourcing: true, confidence: 'low', reason: 'description hint' };
+    }
+  }
+
+  return { isOutsourcing: false };
+}
+
 // ── Profile import (LinkedIn / CV) ─────────────────────────────
 async function extractProfile(source, data) {
   const statusEl = document.getElementById('importStatus');
@@ -224,9 +338,15 @@ async function extractProfile(source, data) {
     const result = await res.json();
     applyExtractedProfile(result.profile);
 
-    statusEl.className = 'import-status success';
-    statusEl.textContent = 'Profile data extracted! Review the fields below, then click "Save Profile & Re-score Jobs".';
-    setTimeout(() => { statusEl.textContent = ''; statusEl.className = 'import-status'; }, 8000);
+    if (result.warnings?.length) {
+      statusEl.className = 'import-status warning';
+      statusEl.textContent = `Profile extracted with warnings: ${result.warnings.join('; ')}. Review the fields below.`;
+      setTimeout(() => { statusEl.textContent = ''; statusEl.className = 'import-status'; }, 12000);
+    } else {
+      statusEl.className = 'import-status success';
+      statusEl.textContent = 'Profile data extracted! Review the fields below, then click "Save Profile & Re-score Jobs".';
+      setTimeout(() => { statusEl.textContent = ''; statusEl.className = 'import-status'; }, 8000);
+    }
   } catch (err) {
     statusEl.className = 'import-status error';
     statusEl.textContent = `Extraction failed: ${err.message}`;
@@ -234,19 +354,81 @@ async function extractProfile(source, data) {
   }
 }
 
+function mergeByKey(existing, incoming, keyFn, pickFn) {
+  const map = new Map();
+  for (const item of existing) map.set(keyFn(item), item);
+  for (const item of incoming) {
+    const k = keyFn(item);
+    map.has(k) ? map.set(k, pickFn(map.get(k), item)) : map.set(k, item);
+  }
+  return [...map.values()];
+}
+
 function applyExtractedProfile(extracted) {
-  if (extracted.name) profile.name = extracted.name;
-  if (extracted.title) profile.title = extracted.title;
-  if (extracted.skills?.length) profile.skills = extracted.skills;
-  if (extracted.experience) profile.experience = extracted.experience;
-  if (extracted.summary) profile.summary = extracted.summary;
-  if (extracted.workHistory?.length) profile.workHistory = extracted.workHistory;
-  if (extracted.education?.length) profile.education = extracted.education;
-  if (extracted.projects?.length) profile.projects = extracted.projects;
-  if (extracted.certifications?.length) profile.certifications = extracted.certifications;
-  if (extracted.languages?.length) profile.languages = extracted.languages;
+  // Scalars: fill only if existing is empty
+  if (extracted.name && !profile.name) profile.name = extracted.name;
+  if (extracted.title && !profile.title) profile.title = extracted.title;
+  if (extracted.experience && !profile.experience) profile.experience = extracted.experience;
+  if (extracted.summary && !profile.summary) profile.summary = extracted.summary;
+
+  // Skills: case-insensitive union, normalize to {name, level}, existing level wins
+  if (extracted.skills?.length) {
+    const seen = new Map((profile.skills || []).map(s => [norm(skillName(s)), s]));
+    for (const s of extracted.skills) {
+      const key = norm(skillName(s));
+      const incoming = typeof s === 'string' ? { name: s, level: 'proficient' } : s;
+      if (!seen.has(key)) seen.set(key, incoming);
+    }
+    profile.skills = [...seen.values()];
+  }
+
+  // Work history: dedup by (title + company), keep longer description
+  if (extracted.workHistory?.length) {
+    profile.workHistory = mergeByKey(
+      profile.workHistory || [], extracted.workHistory,
+      w => norm(w.title) + '||' + norm(w.company),
+      (a, b) => (a.description || '').length >= (b.description || '').length ? a : b
+    );
+  }
+
+  // Education: dedup by (institution + degree), existing wins
+  if (extracted.education?.length) {
+    profile.education = mergeByKey(
+      profile.education || [], extracted.education,
+      e => norm(e.institution) + '||' + norm(e.degree),
+      (a) => a
+    );
+  }
+
+  // Projects: dedup by name, keep longer description
+  if (extracted.projects?.length) {
+    profile.projects = mergeByKey(
+      profile.projects || [], extracted.projects,
+      p => norm(p.name),
+      (a, b) => (a.description || '').length >= (b.description || '').length ? a : b
+    );
+  }
+
+  // Certifications: dedup by (name + issuer), existing wins
+  if (extracted.certifications?.length) {
+    profile.certifications = mergeByKey(
+      profile.certifications || [], extracted.certifications,
+      c => norm(c.name) + '||' + norm(c.issuer),
+      (a) => a
+    );
+  }
+
+  // Languages: one per language, higher proficiency wins
+  if (extracted.languages?.length) {
+    profile.languages = mergeByKey(
+      profile.languages || [], extracted.languages,
+      l => norm(l.language),
+      (a, b) => (langRank[a.level] || 0) >= (langRank[b.level] || 0) ? a : b
+    );
+  }
 
   loadProfileForm();
+  saveProfile();
   document.querySelector('.profile-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -342,9 +524,93 @@ async function generateInterviewPrep(id) {
     const data = await res.json();
     job.interviewPrep = data.prep;
     saveState();
-    if (prepEl) prepEl.innerHTML = `<div class="prep-content">${data.prep.replace(/\n/g, '<br>')}</div>`;
+    if (prepEl) prepEl.innerHTML = `<div class="prep-content">${esc(data.prep).replace(/\n/g, '<br>')}</div>`;
   } catch (err) {
     if (prepEl) prepEl.innerHTML = `<div class="error-message">Server offline</div>`;
+  }
+}
+
+// ── Live Scrape Progress (SSE) ─────────────────────────────────
+
+let scrapeSSE = null;
+let scrapeTotal = 0;
+let scrapeCompleted = 0;
+
+function initScrapeSSE() {
+  if (scrapeSSE) return;
+  try {
+    scrapeSSE = new EventSource('/api/scrape-events');
+    scrapeSSE.onmessage = (event) => {
+      try { handleScrapeEvent(JSON.parse(event.data)); }
+      catch { /* ignore */ }
+    };
+    scrapeSSE.onerror = () => {
+      scrapeSSE?.close();
+      scrapeSSE = null;
+      setTimeout(initScrapeSSE, 5000);
+    };
+  } catch { /* server offline */ }
+}
+
+function handleScrapeEvent(event) {
+  const progress = document.getElementById('scrapeProgress');
+  const text = document.getElementById('scrapeProgressText');
+  const count = document.getElementById('scrapeProgressCount');
+  const fill = document.getElementById('scrapeProgressFill');
+  const details = document.getElementById('scrapeProgressDetails');
+  if (!progress) return;
+
+  switch (event.type) {
+    case 'scrape_start':
+      scrapeTotal = event.total;
+      scrapeCompleted = 0;
+      progress.style.display = 'block';
+      text.textContent = `Scraping ${event.total} portals...`;
+      count.textContent = `0/${event.total}`;
+      fill.style.width = '0%';
+      details.innerHTML = event.scrapers.map(name =>
+        `<span class="scraper-status pending" data-scraper="${esc(name)}">${esc(name)}</span>`
+      ).join('');
+      break;
+
+    case 'scraper_retrying': {
+      const badge = details.querySelector(`[data-scraper="${event.name}"]`);
+      if (badge) {
+        badge.className = 'scraper-status retrying';
+        badge.textContent = `${event.name} retrying...`;
+      }
+      break;
+    }
+
+    case 'scraper_done': {
+      scrapeCompleted = event.completed || (scrapeCompleted + 1);
+      const pct = scrapeTotal > 0 ? (scrapeCompleted / scrapeTotal) * 100 : 0;
+      fill.style.width = `${pct}%`;
+      count.textContent = `${scrapeCompleted}/${scrapeTotal}`;
+      text.textContent = `Scraping... ${scrapeCompleted}/${scrapeTotal} done`;
+
+      const badge = details.querySelector(`[data-scraper="${event.name}"]`);
+      if (badge) {
+        if (event.status === 'failed') {
+          badge.className = 'scraper-status failed';
+          badge.textContent = `${event.name} failed`;
+        } else {
+          badge.className = 'scraper-status done';
+          badge.textContent = `${event.name} ${event.found}${event.retry ? ' (retry)' : ''}`;
+        }
+      }
+      break;
+    }
+
+    case 'scrape_complete':
+      fill.style.width = '100%';
+      text.textContent = `Done — +${event.newJobs} new (${event.totalJobs} total)`;
+      count.textContent = '';
+      // Reload data
+      loadData();
+      // Auto-hide after 6 seconds
+      setTimeout(() => { progress.style.display = 'none'; }, 6000);
+      break;
   }
 }
 
@@ -418,6 +684,55 @@ function startAlertPolling() {
   }, 60000);
 }
 
+// ── Filter Keywords (quick access in filter panel) ────────────
+
+function renderFilterKeywords() {
+  const container = document.getElementById('filterKeywordTags');
+  if (!container) return;
+  const keywords = profile.searchKeywords || [];
+  if (keywords.length === 0) {
+    container.innerHTML = '<span class="hint" style="font-size:0.75rem">No keywords — jobs are found using default AI/ML terms</span>';
+    return;
+  }
+  container.innerHTML = keywords.map(kw =>
+    `<span class="keyword-tag">${esc(kw)}<button class="keyword-tag-remove" onclick="removeFilterKeyword('${esc(kw)}')">&times;</button></span>`
+  ).join('');
+}
+
+function addFilterKeyword() {
+  const input = document.getElementById('filterKeywordInput');
+  const kw = (input?.value || '').trim();
+  if (!kw) return;
+  if (!profile.searchKeywords) profile.searchKeywords = [];
+  if (profile.searchKeywords.includes(kw)) { input.value = ''; return; }
+  profile.searchKeywords.push(kw);
+  input.value = '';
+  saveState();
+  renderFilterKeywords();
+  // Sync to profile form and server
+  const profileInput = document.getElementById('profileSearchKeywords');
+  if (profileInput) profileInput.value = profile.searchKeywords.join(', ');
+  fetch('/api/search-keywords', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile.searchKeywords)
+  }).catch(() => {});
+}
+
+function removeFilterKeyword(kw) {
+  if (!profile.searchKeywords) return;
+  profile.searchKeywords = profile.searchKeywords.filter(k => k !== kw);
+  saveState();
+  renderFilterKeywords();
+  const profileInput = document.getElementById('profileSearchKeywords');
+  if (profileInput) profileInput.value = profile.searchKeywords.join(', ');
+  fetch('/api/search-keywords', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile.searchKeywords)
+  }).catch(() => {});
+}
+
 // ── Saved Search Presets ───────────────────────────────────────
 function captureFilterState() {
   return {
@@ -431,7 +746,8 @@ function captureFilterState() {
     hideUnrated: document.getElementById('hideUnrated')?.checked || false,
     sort: document.querySelector('input[name="sortBy"]:checked')?.value || 'score-desc',
     useProfileFilters: document.getElementById('useProfileFilters')?.checked || false,
-    showBlocked: document.getElementById('showBlocked')?.checked || false
+    showBlocked: document.getElementById('showBlocked')?.checked || false,
+    hideOutsourcing: document.getElementById('hideOutsourcing')?.checked || false
   };
 }
 
@@ -466,6 +782,8 @@ function applyFilterState(preset) {
   if (useProfile) useProfile.checked = preset.useProfileFilters || false;
   const showBlocked = document.getElementById('showBlocked');
   if (showBlocked) showBlocked.checked = preset.showBlocked || false;
+  const hideOutsourcing = document.getElementById('hideOutsourcing');
+  if (hideOutsourcing) hideOutsourcing.checked = preset.hideOutsourcing || false;
 
   render();
 }
@@ -582,6 +900,24 @@ function renderLanguageEntries() {
   `).join('');
 }
 
+function renderSkillEntries() {
+  const entries = profile.skills || [];
+  document.getElementById('skillEntries').innerHTML = entries.map((s, i) => `
+    <div class="entry-card">
+      <button class="btn-remove" onclick="removeEntry('skills', ${i})">&times;</button>
+      <div class="entry-row">
+        <input data-field="name" value="${esc(s.name)}" placeholder="Skill name (e.g. Python)">
+        <select data-field="level">
+          <option value="expert" ${s.level === 'expert' ? 'selected' : ''}>Expert</option>
+          <option value="proficient" ${s.level === 'proficient' ? 'selected' : ''}>Proficient</option>
+          <option value="familiar" ${s.level === 'familiar' ? 'selected' : ''}>Familiar</option>
+          <option value="learning" ${s.level === 'learning' ? 'selected' : ''}>Learning</option>
+        </select>
+      </div>
+    </div>
+  `).join('');
+}
+
 function addEntry(section) {
   if (!profile[section]) profile[section] = [];
   const templates = {
@@ -589,17 +925,18 @@ function addEntry(section) {
     education: { institution: '', degree: '', from: '', to: '' },
     projects: { name: '', techStack: '', description: '', link: '' },
     certifications: { name: '', issuer: '', date: '' },
-    languages: { language: '', level: 'intermediate' }
+    languages: { language: '', level: 'intermediate' },
+    skills: { name: '', level: 'proficient' }
   };
   profile[section].push({ ...templates[section] });
-  const renderers = { workHistory: renderWorkEntries, education: renderEducationEntries, projects: renderProjectEntries, certifications: renderCertEntries, languages: renderLanguageEntries };
+  const renderers = { workHistory: renderWorkEntries, education: renderEducationEntries, projects: renderProjectEntries, certifications: renderCertEntries, languages: renderLanguageEntries, skills: renderSkillEntries };
   renderers[section]();
 }
 
 function removeEntry(section, index) {
   if (!profile[section]) return;
   profile[section].splice(index, 1);
-  const renderers = { workHistory: renderWorkEntries, education: renderEducationEntries, projects: renderProjectEntries, certifications: renderCertEntries, languages: renderLanguageEntries };
+  const renderers = { workHistory: renderWorkEntries, education: renderEducationEntries, projects: renderProjectEntries, certifications: renderCertEntries, languages: renderLanguageEntries, skills: renderSkillEntries };
   renderers[section]();
 }
 
@@ -608,16 +945,44 @@ function esc(str) {
   return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// GoWork rating → gradient color (1.0 red → 3.0 yellow → 5.0 green)
+// GoWork rating → 4-tier color: 4+ green, 3+ amber, 2+ muted gray, <2 warning red
 function ratingGradient(rating) {
-  const hue = Math.round(((rating - 1) / 4) * 120);
-  return `color: hsl(${hue}, 70%, 55%); background: hsla(${hue}, 70%, 55%, 0.12);`;
+  let hue, sat, lit;
+  if (rating >= 4.0) {
+    hue = 140; sat = 70; lit = 45;
+  } else if (rating >= 3.0) {
+    hue = 36; sat = 85; lit = 55;
+  } else if (rating >= 2.0) {
+    hue = 30; sat = 10; lit = 47;
+  } else {
+    hue = 15; sat = 100; lit = 55;
+  }
+  return `color: hsl(${hue}, ${sat}%, ${lit}%); background: hsla(${hue}, ${sat}%, ${lit}%, 0.12);`;
 }
 
-// Match score → gradient color (0% red → 50% yellow → 100% green)
+// Match score → gradient color (0% gray → 50% gold → 100% bright amber)
 function scoreGradient(score) {
-  const hue = Math.round((score / 100) * 120);
-  return `color: hsl(${hue}, 70%, 55%); background: hsla(${hue}, 70%, 55%, 0.12);`;
+  let hue, sat, lit;
+  if (score >= 80) {
+    // Bright amber: hue ~36, sat 90-100%, lit 55-65%
+    const t = (score - 80) / 20;
+    hue = 36;
+    sat = Math.round(90 + t * 10);
+    lit = Math.round(55 + t * 10);
+  } else if (score >= 50) {
+    // Gold to amber: hue 43→36, sat 70→90%, lit 45→55%
+    const t = (score - 50) / 29;
+    hue = Math.round(43 - t * 7);
+    sat = Math.round(70 + t * 20);
+    lit = Math.round(45 + t * 10);
+  } else {
+    // Gray to gold: hue 43, sat 0→70%, lit 35→47%
+    const t = score / 49;
+    hue = 43;
+    sat = Math.round(t * 70);
+    lit = Math.round(35 + t * 12);
+  }
+  return `color: #1a1a1a; background: hsl(${hue}, ${sat}%, ${lit}%);`;
 }
 
 // Deterministic hash for company avatar color
@@ -651,15 +1016,19 @@ function computeMatchScore(job) {
   const langSkills = jobSkills.filter(s => langPattern.test(s.level || ''));
 
   // --- Tech skill matching (0-100) ---
-  const profileSkillsLower = profile.skills.map(s => s.toLowerCase());
+  const profileSkillsNorm = (profile.skills || []).map(s => ({
+    name: skillName(s).toLowerCase(),
+    weight: profWeights[s.level] || 1.0
+  }));
+  const profileSkillsLower = profileSkillsNorm.map(s => s.name);
   let techScore = 0;
   let techMax = 0;
 
   for (const skill of techSkills) {
     const weight = skill.level === 'nice to have' ? 0.5 : 1.0;
     techMax += weight;
-    const matched = profileSkillsLower.some(ps => skill.name.includes(ps) || ps.includes(skill.name));
-    if (matched) techScore += weight;
+    const matchedProfile = profileSkillsNorm.find(ps => skill.name.includes(ps.name) || ps.name.includes(skill.name));
+    if (matchedProfile) techScore += weight * matchedProfile.weight;
   }
 
   // --- Language matching (penalty for missing required languages) ---
@@ -746,14 +1115,74 @@ function computeMatchScore(job) {
   score += descBonus;
 
   // Boosted companies get +10 bonus (capped at 100)
-  if (isCompanyBoosted(job.company)) score += 10;
+  const boosted = isCompanyBoosted(job.company);
+  if (boosted) score += 10;
 
-  return Math.max(0, Math.min(100, Math.round(score)));
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+
+  // Store breakdown for tooltip display
+  job._scoreBreakdown = {
+    techMatched: techScore,
+    techTotal: techMax,
+    skillFit: Math.round(skillFit),
+    goworkRating: job.goworkRating || null,
+    goworkScore: goworkScore !== null ? Math.round(goworkScore) : null,
+    hasGowork: goworkScore !== null,
+    langPenalty: Math.round(langPenalty * 15),
+    descBonus,
+    boosted
+  };
+
+  return finalScore;
+}
+
+function scoreTooltip(job) {
+  const b = job._scoreBreakdown;
+  if (!b) return `Score: ${job.matchScore || 0}%`;
+  const parts = [];
+  parts.push(`Skills: ${b.skillFit}% (${b.techMatched.toFixed(1)}/${b.techTotal.toFixed(1)} matched)`);
+  if (b.langPenalty > 0) parts.push(`Lang penalty: -${b.langPenalty}`);
+  if (b.hasGowork) parts.push(`Rating: ${b.goworkRating.toFixed(1)}/5 → ${b.goworkScore}%`);
+  if (b.descBonus !== 0) parts.push(`Desc bonus: ${b.descBonus > 0 ? '+' : ''}${b.descBonus}`);
+  if (b.boosted) parts.push(`Boosted: +10`);
+  const blend = b.hasGowork ? `${b.skillFit}%×70% + ${b.goworkScore}%×30%` : `${b.skillFit}% (skills only)`;
+  parts.push(`Blend: ${blend} = ${job.matchScore}%`);
+  return parts.join(' | ');
 }
 
 function scoreAllJobs() {
   for (const job of jobs) {
     job.matchScore = computeMatchScore(job);
+    const outsourcingResult = detectOutsourcing(job);
+    job.isOutsourcing = outsourcingResult.isOutsourcing;
+    job.outsourcingConfidence = outsourcingResult.confidence;
+    job.outsourcingReason = outsourcingResult.reason;
+  }
+}
+
+async function loadSkillClusters() {
+  // Collect all unique skills from job listings
+  const allSkills = new Set();
+  jobs.forEach(j => (j.skills || []).forEach(s => {
+    const n = (typeof s === 'string' ? s : s.name || '').toLowerCase().trim();
+    if (n && n.length > 1) allSkills.add(n);
+  }));
+
+  if (allSkills.size < 5) return; // not enough skills to cluster
+
+  try {
+    const res = await fetch('/api/cluster-skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skills: [...allSkills] })
+    });
+    const data = await res.json();
+    if (data.clusters && Object.keys(data.clusters).length > 0) {
+      aiSkillClusters = data.clusters;
+      console.log(`[skills] Loaded ${Object.keys(aiSkillClusters).length} skill clusters${data.cached ? ' (cached)' : ' (AI-generated)'}`);
+    }
+  } catch {
+    // API unavailable — hardcoded fallback will be used
   }
 }
 
@@ -786,6 +1215,10 @@ async function loadData() {
   injectSourceLogos();
   loadProfileForm();
   render();
+  // Load AI skill clusters then re-render skill gap (non-blocking)
+  loadSkillClusters().then(() => renderSkillGap()).catch(() => {});
+  // Auto-queue high-score jobs after data loads
+  queueHighScoreJobs().catch(() => {});
 }
 
 function loadDataViaScript() {
@@ -818,6 +1251,53 @@ function injectSourceLogos() {
   });
 }
 
+// ── Clear all filters & active filter count ───────────────────
+function clearAllFilters() {
+  // Uncheck all filter checkboxes
+  document.querySelectorAll('#filterPanel input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+  // Reset radio buttons to defaults
+  const defaultRating = document.querySelector('input[name="minRating"][value=""]');
+  if (defaultRating) defaultRating.checked = true;
+  const defaultSort = document.querySelector('input[name="sortBy"][value="score-desc"]');
+  if (defaultSort) defaultSort.checked = true;
+  // Deactivate source toggles
+  document.querySelectorAll('.source-toggle.active').forEach(btn => btn.classList.remove('active'));
+  // Clear search input
+  document.getElementById('searchInput').value = '';
+  visibleCount = 50;
+  updateFilterCountBadge();
+  render();
+}
+
+function getActiveFilterCount() {
+  let count = 0;
+  // Checked checkboxes in filter panel
+  count += document.querySelectorAll('#filterPanel input[type="checkbox"]:checked').length;
+  // Non-default rating radio
+  const rating = document.querySelector('input[name="minRating"]:checked');
+  if (rating && rating.value !== '') count++;
+  // Non-default sort radio
+  const sort = document.querySelector('input[name="sortBy"]:checked');
+  if (sort && sort.value !== 'score-desc') count++;
+  // Active source toggles
+  count += document.querySelectorAll('.source-toggle.active').length;
+  // Non-empty search
+  if (document.getElementById('searchInput').value.trim() !== '') count++;
+  return count;
+}
+
+function updateFilterCountBadge() {
+  const count = getActiveFilterCount();
+  const badge = document.getElementById('filterCountBadge');
+  if (!badge) return;
+  if (count > 0) {
+    badge.textContent = count;
+    badge.style.display = 'inline-flex';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
 // ── Filtering & sorting ────────────────────────────────────────
 function getCheckedValues(containerId) {
   const container = document.getElementById(containerId);
@@ -844,6 +1324,7 @@ function getFiltered() {
 
   // Company blacklist (hidden by default, toggle to show)
   const showBlocked = document.getElementById('showBlocked')?.checked;
+  const hideOutsourcing = document.getElementById('hideOutsourcing')?.checked;
 
   let filtered = jobs.filter(job => {
     if (job.isDuplicate) return false;
@@ -851,6 +1332,8 @@ function getFiltered() {
     if (!showBlocked && (profile.blockedCompanies || []).some(
       bc => bc.toLowerCase() === (job.company || '').toLowerCase()
     )) return false;
+    // Outsourcing filter
+    if (hideOutsourcing && job.isOutsourcing) return false;
     if (types.length && !types.includes(job.type)) return false;
     if (exps.length && !exps.includes(job.experience)) return false;
     if (contracts.length && !contracts.includes(job.contractType)) return false;
@@ -928,8 +1411,10 @@ function render() {
   renderRuns();
   renderTrends();
   renderSkillGap();
+  renderAutoApply();
   renderHeaderStats();
   updateFilterCounts();
+  updateFilterCountBadge();
 }
 
 function renderHeaderStats() {
@@ -939,10 +1424,9 @@ function renderHeaderStats() {
   const bookmarked = bookmarks.size;
 
   document.getElementById('headerStats').innerHTML = `
-    <span class="stat"><span class="stat-value">${total}</span> jobs</span>
-    <span class="stat"><span class="stat-value">${interested}</span> interested</span>
-    <span class="stat"><span class="stat-value">${applied}</span> applied</span>
-    <span class="stat"><span class="stat-value">${bookmarked}</span> bookmarked</span>
+    <div class="sidebar-stat">${total} jobs</div>
+    <div class="sidebar-stat">${applied} applied</div>
+    <div class="sidebar-stat">${interested} interested</div>
   `;
 }
 
@@ -959,7 +1443,9 @@ function renderJobs() {
   }
   noResults.style.display = 'none';
 
-  tbody.innerHTML = filtered.map(job => {
+  const paginated = filtered.slice(0, visibleCount);
+
+  tbody.innerHTML = paginated.map(job => {
     const ms = job.matchScore || 0;
     const typeClass = `type-${job.type}`;
     const topSkills = (job.skills || []).slice(0, 3).map(s => skillName(s)).filter(Boolean);
@@ -979,21 +1465,20 @@ function renderJobs() {
     const belowFloor = profileMinSalary > 0 && job.salaryMax && job.salaryMax < profileMinSalary;
     const boosted = isCompanyBoosted(job.company);
 
+    const genBadges = (job.generatedCV ? '<span class="gen-indicator" title="CV generated">CV</span>' : '') +
+                      (job.coverLetter ? '<span class="gen-indicator" title="CL generated">CL</span>' : '');
+
     return `<tr data-id="${job.id}" class="${isExpired ? 'row-expired' : ''} ${boosted ? 'row-boosted' : ''}">
-      <td class="col-score"><span class="score-badge" style="${scoreGradient(ms)}">${ms}%</span></td>
+      <td class="col-score"><span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span></td>
       <td class="col-title">
-        <span class="job-title" onclick="openModal('${job.id}')">${job.title}</span>
+        <span class="job-title" onclick="openModal('${job.id}')">${esc(job.title)}</span>${genBadges}
         ${topSkills.length ? `<div class="inline-skills">${topSkills.map(s => `<span class="inline-skill">${esc(s)}</span>`).join('')}</div>` : ''}
       </td>
-      <td class="col-company">${esc(job.company)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.goworkRating
-        ? `<a class="rating-badge" style="${ratingGradient(job.goworkRating)}" href="${job.goworkUrl || '#'}" target="_blank" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></a>`
+      <td class="col-company">${esc(job.company)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.isOutsourcing ? `<span class="outsourcing-badge" title="Likely outsourcing/staffing firm (${esc(job.outsourcingConfidence)}: ${esc(job.outsourcingReason)})">OUT</span>` : ''}${job.goworkRating
+        ? `<a class="rating-badge" style="${ratingGradient(job.goworkRating)}" href="${esc(job.goworkUrl || '#')}" target="_blank" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></a>`
         : '<span class="rating-badge rating-niche" title="Not rated on GoWork — likely niche or international">Niche</span>'}</td>
-      <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''}</td>
-      <td class="col-type"><span class="type-badge ${typeClass}">${capitalize(job.type)}</span></td>
-      <td class="col-level"><span class="level-badge">${capitalize(job.experience)}</span></td>
-      <td class="col-contract">${job.contractType}</td>
-      <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span></td>
-      <td class="col-source" title="${job.source}"><span class="source-label">${getSourceLogo(job.source)}</span></td>
+      <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''} <span class="type-badge ${typeClass}">${capitalize(job.type)}</span></td>
+      <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span> <span class="source-inline" title="${esc(job.source)}">${getSourceLogo(job.source)}</span></td>
       <td class="col-status">
         <select class="status-select status-${job.status}" onchange="setStatus('${job.id}', this.value)">
           ${['new','interested','applied','interview','rejected','hidden','expired'].map(s =>
@@ -1005,13 +1490,29 @@ function renderJobs() {
         <div class="actions">
           <button class="btn-action ${isBookmarked ? 'bookmarked' : ''}" onclick="toggleBookmark('${job.id}')" title="Bookmark">&#9733;</button>
           <button class="btn-action" onclick="openModal('${job.id}')" title="Details">View</button>
-          <button class="btn-action btn-ai" onclick="openAICV('${job.id}')" title="AI CV">CV</button>
-          <button class="btn-action btn-ai" onclick="openAICoverLetter('${job.id}')" title="AI Cover Letter">CL</button>
-          <button class="btn-action btn-block" onclick="blockCompany('${esc(job.company)}')" title="Block this company">&#10005;</button>
+          <button class="btn-action btn-ai ${job.generatedCV ? 'has-generated' : ''}" onclick="openAICV('${job.id}')" title="${job.generatedCV ? 'View generated CV' : 'Generate AI CV'}">CV</button>
+          <button class="btn-action btn-ai ${job.coverLetter ? 'has-generated' : ''}" onclick="openAICoverLetter('${job.id}')" title="${job.coverLetter ? 'View generated CL' : 'Generate AI Cover Letter'}">CL</button>
         </div>
       </td>
     </tr>`;
   }).join('');
+
+  // Show more button
+  const showMoreRow = document.getElementById('showMoreRow');
+  if (showMoreRow) showMoreRow.remove();
+  if (filtered.length > visibleCount) {
+    const tr = document.createElement('tr');
+    tr.id = 'showMoreRow';
+    tr.innerHTML = `<td colspan="7" style="text-align:center;padding:12px">
+      <button class="show-more-btn" onclick="showMoreJobs()">Show more (${filtered.length - visibleCount} remaining)</button>
+    </td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function showMoreJobs() {
+  visibleCount += 50;
+  render();
 }
 
 // ── Card view ──────────────────────────────────────────────────
@@ -1029,7 +1530,9 @@ function renderJobCards() {
   }
   noResults.style.display = 'none';
 
-  container.innerHTML = filtered.map(job => {
+  const paginated = filtered.slice(0, visibleCount);
+
+  container.innerHTML = paginated.map(job => {
     const ms = job.matchScore || 0;
     const topSkills = (job.skills || []).slice(0, 5).map(s => skillName(s)).filter(Boolean);
     let salaryStr;
@@ -1047,11 +1550,11 @@ function renderJobCards() {
             ? `<span class="rating-badge rating-sm" style="${ratingGradient(job.goworkRating)}">${job.goworkRating.toFixed(1)}</span>`
             : '<span class="rating-badge rating-niche rating-sm">Niche</span>'}
         </div>
-        <span class="score-badge" style="${scoreGradient(ms)}">${ms}%</span>
+        <span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span>
       </div>
-      <h3 class="card-title">${job.title}</h3>
+      <h3 class="card-title">${esc(job.title)}</h3>
       <div class="card-meta">
-        <span class="type-badge type-${job.type}">${capitalize(job.type)}</span>
+        <span class="type-badge type-${esc(job.type)}">${capitalize(job.type)}</span>
         <span class="level-badge">${capitalize(job.experience)}</span>
         ${salaryStr ? `<span class="card-salary">${salaryStr}</span>` : ''}
         <span class="card-date">${formatDate(job.postedDate)}</span>
@@ -1059,6 +1562,13 @@ function renderJobCards() {
       ${topSkills.length ? `<div class="card-skills">${topSkills.map(s => `<span class="inline-skill">${esc(s)}</span>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
+
+  // Show more button for card view
+  if (filtered.length > visibleCount) {
+    container.innerHTML += `<div style="width:100%;padding:12px 0">
+      <button class="show-more-btn" onclick="showMoreJobs()">Show more (${filtered.length - visibleCount} remaining)</button>
+    </div>`;
+  }
 }
 
 function setView(view) {
@@ -1081,7 +1591,7 @@ function renderKanban() {
   const columns = [
     { status: 'new', title: 'New', color: 'var(--text-muted)' },
     { status: 'interested', title: 'Interested', color: '#4a9eff' },
-    { status: 'applied', title: 'Applied', color: 'var(--green)' },
+    { status: 'applied', title: 'Applied', color: '#FFAD3A' },
     { status: 'interview', title: 'Interview', color: 'var(--purple)' },
     { status: 'rejected', title: 'Rejected', color: 'var(--red)' }
   ];
@@ -1102,8 +1612,7 @@ function renderKanban() {
         <span>${col.title}</span>
         <span class="kanban-count">${jobs.length}</span>
       </div>
-      <div class="kanban-cards">
-        ${jobs.map(job => {
+      <div class="kanban-cards">${jobs.length === 0 ? '' : jobs.map(job => {
           const ms = job.matchScore || 0;
           const salary = job.salaryMin && job.salaryMax
             ? `${(job.salaryMin/1000).toFixed(0)}k-${(job.salaryMax/1000).toFixed(0)}k`
@@ -1113,15 +1622,14 @@ function renderKanban() {
             ondragend="this.classList.remove('dragging')"
             onclick="openModal('${job.id}')">
             <div class="kanban-card-top">
-              <span class="score-badge" style="${scoreGradient(ms)}">${ms}%</span>
+              <span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span>
               ${salary ? `<span class="kanban-salary">${salary}</span>` : ''}
             </div>
             <div class="kanban-card-title">${esc(job.title)}</div>
             <div class="kanban-card-company">${esc(job.company)}</div>
-            <div class="kanban-card-meta">${job.source} &middot; ${formatDate(job.postedDate)}</div>
+            <div class="kanban-card-meta">${esc(job.source)} &middot; ${formatDate(job.postedDate)}</div>
           </div>`;
-        }).join('')}
-      </div>
+        }).join('')}</div>
     </div>`;
   }).join('');
 }
@@ -1138,28 +1646,91 @@ function renderSkillGap() {
   if (!container) return;
 
   const nonDup = jobs.filter(j => !j.isDuplicate && j.status !== 'expired');
-  const profileSkillsLower = (profile.skills || []).map(s => s.toLowerCase());
+  const profileSkillsLower = (profile.skills || []).map(s => skillName(s).toLowerCase());
 
-  // Count all skills in job listings
+  // Languages to exclude from skill gap (these are languages, not tech skills)
+  const languageNames = new Set([
+    'english', 'polish', 'german', 'french', 'spanish', 'italian', 'dutch',
+    'russian', 'ukrainian', 'czech', 'swedish', 'norwegian', 'danish',
+    'finnish', 'portuguese', 'japanese', 'chinese', 'korean', 'hindi',
+    'arabic', 'turkish', 'hungarian', 'romanian', 'bulgarian', 'croatian',
+    'angielski', 'polski', 'niemiecki', 'francuski', 'hiszpanski'
+  ]);
+  // Also exclude CEFR-style entries and generic terms
+  const excludePatterns = /^[abc][12]$|^native$|^fluent$|^intermediate$|^basic$|^(any|other|none|see|description|required|preferred|nice to have)$/i;
+
+  // Normalize skill names
+  function normalizeSkill(s) {
+    return s.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  // Build cluster map from LLM-generated clusters (or hardcoded fallback)
+  const clusterMap = {};
+  if (aiSkillClusters && Object.keys(aiSkillClusters).length > 0) {
+    for (const [canonical, variants] of Object.entries(aiSkillClusters)) {
+      for (const variant of variants) {
+        clusterMap[variant] = canonical;
+      }
+    }
+  } else {
+    // Minimal hardcoded fallback when API is unavailable
+    const fallback = [
+      ['ai', 'artificial intelligence', 'machine learning', 'ml', 'deep learning'],
+      ['javascript', 'js'], ['typescript', 'ts'], ['react', 'react.js', 'reactjs'],
+      ['node', 'node.js', 'nodejs'], ['python', 'python3'],
+      ['postgres', 'postgresql'], ['kubernetes', 'k8s'],
+      ['aws', 'amazon web services'], ['gcp', 'google cloud'],
+      ['ci/cd', 'cicd', 'continuous integration'],
+    ];
+    for (const cluster of fallback) {
+      for (const v of cluster) clusterMap[v] = cluster[0];
+    }
+  }
+
+  function getCanonical(skill) {
+    const norm = normalizeSkill(skill);
+    return clusterMap[norm] || norm;
+  }
+
+  // Count all skills in job listings (excluding languages), clustered
   const skillCount = {};
+  const skillDisplayName = {};
+  const skillDisplayCount = {};
+
   nonDup.forEach(j => (j.skills || []).forEach(s => {
     const n = skillName(s).toLowerCase();
-    if (n && n.length > 1) skillCount[n] = (skillCount[n] || 0) + 1;
+    if (!n || n.length <= 1) return;
+    if (languageNames.has(n)) return;
+    if (excludePatterns.test(n)) return;
+    const canonical = getCanonical(n);
+    skillCount[canonical] = (skillCount[canonical] || 0) + 1;
+    if (!skillDisplayCount[canonical]) skillDisplayCount[canonical] = {};
+    skillDisplayCount[canonical][n] = (skillDisplayCount[canonical][n] || 0) + 1;
   }));
+
+  // Pick best display name per cluster (most frequent variant, title-cased)
+  for (const [canonical, variants] of Object.entries(skillDisplayCount)) {
+    const best = Object.entries(variants).sort((a, b) => b[1] - a[1])[0][0];
+    skillDisplayName[canonical] = best.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
 
   const sorted = Object.entries(skillCount).sort((a, b) => b[1] - a[1]);
   const maxCount = sorted[0]?.[1] || 1;
+
+  // Normalize and cluster profile skills
+  const profileCanonicalized = (profile.skills || []).map(s => getCanonical(s));
 
   // Categorize
   const strengths = [];
   const gaps = [];
   const rare = [];
 
-  for (const [skill, count] of sorted) {
-    const hasSkill = profileSkillsLower.some(ps => skill.includes(ps) || ps.includes(skill));
-    if (hasSkill && count >= 5) strengths.push({ skill, count });
-    else if (!hasSkill && count >= 8) gaps.push({ skill, count });
-    else if (hasSkill && count < 5) rare.push({ skill, count });
+  for (const [canonical, count] of sorted) {
+    const hasSkill = profileCanonicalized.includes(canonical);
+    const display = skillDisplayName[canonical] || canonical;
+    if (hasSkill && count >= 5) strengths.push({ skill: display, count });
+    else if (!hasSkill && count >= 8) gaps.push({ skill: display, count });
+    else if (hasSkill && count < 5) rare.push({ skill: display, count });
   }
 
   const renderList = (items, color, label) => {
@@ -1168,7 +1739,7 @@ function renderSkillGap() {
       const pct = (item.count / maxCount) * 100;
       return `<div class="skill-gap-row">
         <span class="skill-gap-rank">${i + 1}</span>
-        <span class="skill-gap-name">${item.skill}</span>
+        <span class="skill-gap-name">${esc(item.skill)}</span>
         <div class="skill-gap-bar-track">
           <div class="skill-gap-bar-fill" style="width:${pct}%;background:${color}"></div>
         </div>
@@ -1180,8 +1751,8 @@ function renderSkillGap() {
   container.innerHTML = `
     <div class="skill-gap-grid">
       <div class="skill-gap-section">
-        <h3 class="skill-gap-title" style="color:var(--green)">Your Strengths <span class="skill-gap-subtitle">${strengths.length} skills in demand</span></h3>
-        ${renderList(strengths, 'var(--green)', 'Strengths')}
+        <h3 class="skill-gap-title" style="color:#FFAD3A">Your Strengths <span class="skill-gap-subtitle">${strengths.length} skills in demand</span></h3>
+        ${renderList(strengths, '#FFAD3A', 'Strengths')}
       </div>
       <div class="skill-gap-section">
         <h3 class="skill-gap-title" style="color:var(--red)">Skills Gap <span class="skill-gap-subtitle">${gaps.length} to learn</span></h3>
@@ -1266,7 +1837,7 @@ function renderApplicationAnalytics() {
       </div>
       <div class="funnel-row">
         <span class="funnel-label">Applied</span>
-        <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${(applied.length / funnelMax) * 100}%;background:var(--green)">${applied.length}</div></div>
+        <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${(applied.length / funnelMax) * 100}%;background:#FFAD3A">${applied.length}</div></div>
       </div>
       <div class="funnel-row">
         <span class="funnel-label">Interview</span>
@@ -1283,7 +1854,7 @@ function renderApplicationAnalytics() {
     <div class="analytics-sources">
       ${Object.entries(sourceStats).sort((a, b) => b[1].applied - a[1].applied).map(([src, s]) => `
         <div class="source-stat-row">
-          <span class="source-stat-name">${src}</span>
+          <span class="source-stat-name">${esc(src)}</span>
           <div class="source-stat-bar-track">
             <div class="source-stat-bar" style="width:${(s.applied / maxApplied) * 100}%">
               ${s.applied} applied${s.interviews ? `, ${s.interviews} interviews` : ''}
@@ -1299,14 +1870,14 @@ function renderRuns() {
   const tbody = document.getElementById('runsBody');
   tbody.innerHTML = runs.map(run => `
     <tr>
-      <td>${run.timestamp}</td>
-      <td>${run.query}</td>
-      <td>${run.source}</td>
-      <td><span class="type-badge type-${run.status === 'completed' ? 'remote' : 'hybrid'}">${run.status}</span></td>
-      <td>${run.found}</td>
-      <td>${run.qualified}</td>
-      <td>${run.duplicates}</td>
-      <td>${run.new}</td>
+      <td>${esc(String(run.timestamp || ''))}</td>
+      <td>${esc(run.query || '')}</td>
+      <td>${esc(run.source || '')}</td>
+      <td><span class="type-badge type-${run.status === 'completed' ? 'remote' : 'hybrid'}">${esc(run.status || '')}</span></td>
+      <td>${Number(run.found) || 0}</td>
+      <td>${Number(run.qualified) || 0}</td>
+      <td>${Number(run.duplicates) || 0}</td>
+      <td>${Number(run.new) || 0}</td>
     </tr>
   `).join('');
 }
@@ -1346,13 +1917,13 @@ function renderScraperHealth() {
     <div class="health-card health-${h.status}">
       <div class="health-header">
         <span class="health-dot"></span>
-        <strong>${h.source}</strong>
+        <strong>${esc(h.source)}</strong>
       </div>
       <div class="health-stats">
-        <span>Found: ${h.found}</span>
-        <span>New: ${h.newJobs} ${h.trend === 'up' ? '&#9650;' : h.trend === 'down' ? '&#9660;' : '&#8594;'}</span>
+        <span>Found: ${Number(h.found) || 0}</span>
+        <span>New: ${Number(h.newJobs) || 0} ${h.trend === 'up' ? '&#9650;' : h.trend === 'down' ? '&#9660;' : '&#8594;'}</span>
       </div>
-      <div class="health-time">${h.lastRun}</div>
+      <div class="health-time">${esc(h.lastRun || '')}</div>
     </div>
   `).join('');
 }
@@ -1446,7 +2017,7 @@ function renderStats() {
       <ul class="stat-list">
         ${topSkills.map(([skill, count]) => `
           <li>
-            <span>${skill}</span>
+            <span>${esc(skill)}</span>
             <div class="stat-bar-container">
               <div class="stat-bar" style="width:${(count/maxSkillCount)*80}px"></div>
               <span>${count}</span>
@@ -1459,7 +2030,7 @@ function renderStats() {
     <div class="stat-card">
       <h3>Companies</h3>
       <ul class="stat-list">
-        ${topCompanies.map(([c, v]) => `<li><span>${c}</span><span>${v}</span></li>`).join('')}
+        ${topCompanies.map(([c, v]) => `<li><span>${esc(c)}</span><span>${v}</span></li>`).join('')}
       </ul>
     </div>
   `;
@@ -1468,7 +2039,7 @@ function renderStats() {
 // ── Trends ──────────────────────────────────────────────────────
 function renderTrends() {
   const nonDup = jobs.filter(j => !j.isDuplicate);
-  const profileSkillsLower = (profile.skills || []).map(s => s.toLowerCase());
+  const profileSkillsLower = (profile.skills || []).map(s => skillName(s).toLowerCase());
 
   // ── Salary by experience level ──
   const salaryByLevel = {};
@@ -1525,7 +2096,7 @@ function renderTrends() {
           const pct = (avg / salaryMaxAvg) * 100;
           return `<div class="trend-row">
             <span class="trend-label">${capitalize(lvl)}</span>
-            <div class="trend-bar-track"><div class="trend-bar-fill" style="width:${pct}%;background:var(--green)"></div></div>
+            <div class="trend-bar-track"><div class="trend-bar-fill" style="width:${pct}%;background:#FCC025"></div></div>
             <span class="trend-count">${(avg/1000).toFixed(0)}k PLN</span>
           </div>`;
         }).join('')}
@@ -1552,7 +2123,7 @@ function renderTrends() {
       <div class="trend-section">
         <h4>Sources</h4>
         ${topSources.map(([name, count]) => `<div class="trend-row">
-          <span class="trend-label">${name}</span>
+          <span class="trend-label">${esc(name)}</span>
           <div class="trend-bar-track"><div class="trend-bar-fill" style="width:${(count/maxSource)*100}%"></div></div>
           <span class="trend-count">${count}</span>
         </div>`).join('')}
@@ -1570,7 +2141,7 @@ function renderTrends() {
           const overallPct = count / nonDup.length;
           const trending = recentPct > overallPct * 1.3 ? ' &#9650;' : recentPct < overallPct * 0.7 ? ' &#9660;' : '';
           return `<div class="trend-row">
-            <span class="trend-label ${isMatch ? 'trend-match' : ''}">${skill}${trending}</span>
+            <span class="trend-label ${isMatch ? 'trend-match' : ''}">${esc(skill)}${trending}</span>
             <div class="trend-bar-track">
               <div class="trend-bar-fill ${isMatch ? 'trend-bar-match' : ''}" style="width:${pct}%"></div>
             </div>
@@ -1599,21 +2170,78 @@ function langToggleHTML() {
 }
 
 // ── AI Cover Letter ─────────────────────────────────────────────
-async function openAICoverLetter(id) {
+let currentCLJobId = null;
+
+function openAICoverLetter(id) {
   const job = jobs.find(j => j.id === id);
   if (!job) return;
+  currentCLJobId = id;
 
   const modal = document.getElementById('coverLetterModal');
   const body = document.getElementById('coverLetterBody');
 
+  // If already generated, show it — don't auto-generate
+  if (job.coverLetter) {
+    renderCLOutput(job);
+  } else {
+    body.innerHTML = `
+      <h2>AI Cover Letter ${langToggleHTML()}</h2>
+      <div class="cover-letter-meta">
+        <strong>${esc(job.title)}</strong> at ${esc(job.company)}
+      </div>
+      <p class="section-desc">Generate a tailored cover letter for this position. This uses the Claude API (~$0.006 per generation).</p>
+      <div class="cover-letter-actions">
+        <button class="btn-primary" onclick="generateCoverLetter('${job.id}')">Generate Cover Letter</button>
+      </div>
+      ${getReusableCLs(job.id).length ? `
+      <div class="cv-reuse-section" style="margin-top:12px">
+        <h3 class="cv-option-title">Or reuse an existing cover letter</h3>
+        <p class="cv-option-desc">Adapt a previously generated CL — free, no API call.</p>
+        <div class="cv-reuse-list">
+          ${getReusableCLs(job.id).map(j => `
+            <div class="cv-reuse-item" onclick="reuseCL('${esc(j.id)}', '${esc(job.id)}')">
+              <div class="cv-reuse-title">${esc(j.title)} at ${esc(j.company)}</div>
+              <div class="cv-reuse-meta">${(j.coverLetterLang || '?').toUpperCase()}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>` : ''}
+    `;
+  }
+  modal.style.display = 'flex';
+}
+
+function renderCLOutput(job) {
+  const body = document.getElementById('coverLetterBody');
+  const lang = job.coverLetterLang || '?';
+  body.innerHTML = `
+    <h2>AI Cover Letter ${langToggleHTML()}</h2>
+    <div class="cover-letter-meta">
+      <strong>${esc(job.title)}</strong> at ${esc(job.company)}
+      <span class="gen-lang-indicator">Generated in ${lang.toUpperCase()}</span>
+    </div>
+    <div class="cover-letter-output">
+      <pre id="coverLetterText">${esc(job.coverLetter)}</pre>
+    </div>
+    <div class="cover-letter-actions">
+      <button class="btn-primary" onclick="copyCoverLetter()">Copy to Clipboard</button>
+      <button class="btn-secondary" onclick="generateCoverLetter('${job.id}')">Regenerate (${genLanguage.toUpperCase()})</button>
+    </div>
+  `;
+}
+
+async function generateCoverLetter(id) {
+  const job = jobs.find(j => j.id === id);
+  if (!job) return;
+
+  const body = document.getElementById('coverLetterBody');
   body.innerHTML = `
     <h2>AI Cover Letter ${langToggleHTML()}</h2>
     <div class="cover-letter-meta">
       <strong>${esc(job.title)}</strong> at ${esc(job.company)}
     </div>
-    <div class="generating-indicator">Generating tailored cover letter...</div>
+    <div class="generating-indicator">Generating tailored cover letter (${genLanguage.toUpperCase()})...</div>
   `;
-  modal.style.display = 'flex';
 
   try {
     const res = await fetch('/api/generate-cover-letter', {
@@ -1628,19 +2256,10 @@ async function openAICoverLetter(id) {
     }
 
     const data = await res.json();
-    body.innerHTML = `
-      <h2>AI Cover Letter ${langToggleHTML()}</h2>
-      <div class="cover-letter-meta">
-        <strong>${esc(job.title)}</strong> at ${esc(job.company)}
-      </div>
-      <div class="cover-letter-output">
-        <pre id="coverLetterText">${esc(data.coverLetter)}</pre>
-      </div>
-      <div class="cover-letter-actions">
-        <button class="btn-primary" onclick="copyCoverLetter()">Copy to Clipboard</button>
-        <button class="btn-secondary" onclick="openAICoverLetter('${job.id}')">Regenerate</button>
-      </div>
-    `;
+    job.coverLetter = data.coverLetter;
+    job.coverLetterLang = genLanguage;
+    saveState();
+    renderCLOutput(job);
   } catch (err) {
     body.innerHTML = `
       <h2>AI Cover Letter</h2>
@@ -1673,20 +2292,186 @@ function openAICV(id) {
   const modal = document.getElementById('cvModal');
   const body = document.getElementById('cvModalBody');
 
+  // If already generated, show it
+  if (job.generatedCV) {
+    body.innerHTML = `
+      <h2>Generated CV ${langToggleHTML()}</h2>
+      <div class="cover-letter-meta">
+        <strong>${esc(job.title)}</strong> at ${esc(job.company)}
+        <span class="gen-lang-indicator">Generated in ${(job.generatedCVLang || '?').toUpperCase()}</span>
+      </div>
+      <div class="cover-letter-output">
+        <pre id="cvText">${esc(job.generatedCV)}</pre>
+      </div>
+      <div class="cover-letter-actions">
+        <button class="btn-primary" onclick="copyCV()">Copy to Clipboard</button>
+        <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download .txt</button>
+        ${job.generatedCVPdf ? `<button class="btn-secondary" onclick="downloadCVPdf('${esc(job.id)}')">Download PDF</button>` : ''}
+        <button class="btn-secondary" onclick="showCVGenerator('${job.id}')">Regenerate</button>
+      </div>
+    `;
+  } else {
+    showCVGenerator(id);
+    return;
+  }
+  modal.style.display = 'flex';
+}
+
+function showCVGenerator(id) {
+  const job = jobs.find(j => j.id === id);
+  if (!job) return;
+
+  const modal = document.getElementById('cvModal');
+  const body = document.getElementById('cvModalBody');
+
   body.innerHTML = `
     <h2>Generate Tailored CV ${langToggleHTML()}</h2>
     <div class="cover-letter-meta">
       <strong>${esc(job.title)}</strong> at ${esc(job.company)}
     </div>
-    <div class="cv-format-selector">
-      <label>CV Format:</label>
-      <select id="cvFormatSelect">
-        <option value="chronological">Chronological</option>
-        <option value="functional">Functional (Skills-based)</option>
-        <option value="hybrid">Hybrid</option>
-      </select>
-      <button class="btn-primary" id="generateCVBtn" onclick="generateCV('${job.id}')">Generate CV</button>
+
+    <div class="cv-options-grid">
+      <div class="cv-option-group">
+        <h3 class="cv-option-title">CV Format</h3>
+        <p class="cv-option-desc">How your experience is organized</p>
+        <div class="cv-option-cards" id="formatCards">
+          <div class="cv-option-card selected" data-value="chronological" onclick="selectCVOption(this, 'format')">
+            <div class="cv-option-card-title">Chronological</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block">
+                <div class="preview-header"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w80"></div>
+                <div class="preview-line w60"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w70"></div>
+                <div class="preview-line w50"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w60"></div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Jobs listed newest first. Best when you have a clear career progression.</div>
+          </div>
+          <div class="cv-option-card" data-value="functional" onclick="selectCVOption(this, 'format')">
+            <div class="cv-option-card-title">Functional</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block">
+                <div class="preview-header"></div>
+                <div class="preview-section-title accent"></div>
+                <div class="preview-line w90"></div>
+                <div class="preview-line w80"></div>
+                <div class="preview-line w70"></div>
+                <div class="preview-section-title accent"></div>
+                <div class="preview-line w80"></div>
+                <div class="preview-line w60"></div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Grouped by skills, not timeline. Best for career changers — highlights what you can do.</div>
+          </div>
+          <div class="cv-option-card" data-value="hybrid" onclick="selectCVOption(this, 'format')">
+            <div class="cv-option-card-title">Hybrid</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block">
+                <div class="preview-header"></div>
+                <div class="preview-section-title accent"></div>
+                <div class="preview-line w80"></div>
+                <div class="preview-line w70"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w60"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w50"></div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Skills summary up top, then work history. Best of both — recommended for most people.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cv-option-group">
+        <h3 class="cv-option-title">Template Design</h3>
+        <p class="cv-option-desc">Visual style of the PDF</p>
+        <div class="cv-option-cards" id="templateCards">
+          <div class="cv-option-card selected" data-value="classic" onclick="selectCVOption(this, 'template')">
+            <div class="cv-option-card-title">Classic</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block preview-classic">
+                <div class="preview-photo-small"></div>
+                <div class="preview-name-serif"></div>
+                <div class="preview-divider"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w80"></div>
+                <div class="preview-line w60"></div>
+                <div class="preview-section-title"></div>
+                <div class="preview-line w70"></div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Single column, serif headers, subtle dividers. Traditional and universally safe.</div>
+          </div>
+          <div class="cv-option-card" data-value="modern" onclick="selectCVOption(this, 'template')">
+            <div class="cv-option-card-title">Modern</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block preview-modern">
+                <div class="preview-topbar">
+                  <div class="preview-photo-small light"></div>
+                  <div class="preview-topbar-lines">
+                    <div class="preview-line-light w60"></div>
+                    <div class="preview-line-light w40"></div>
+                  </div>
+                  <div class="preview-tags">
+                    <span class="preview-tag"></span><span class="preview-tag"></span><span class="preview-tag"></span>
+                  </div>
+                </div>
+                <div class="preview-body-modern">
+                  <div class="preview-section-blue"></div>
+                  <div class="preview-line w80"></div>
+                  <div class="preview-line w60"></div>
+                  <div class="preview-section-blue"></div>
+                  <div class="preview-line w70"></div>
+                </div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Dark header bar with skill tags. Blue accents, professional tech look.</div>
+          </div>
+          <div class="cv-option-card" data-value="minimal" onclick="selectCVOption(this, 'template')">
+            <div class="cv-option-card-title">Minimal</div>
+            <div class="cv-option-card-preview">
+              <div class="preview-block preview-minimal">
+                <div class="preview-name-mono"></div>
+                <div class="preview-line-faint w40"></div>
+                <div style="height:10px"></div>
+                <div class="preview-section-faint"></div>
+                <div class="preview-line w70"></div>
+                <div class="preview-line w50"></div>
+                <div style="height:8px"></div>
+                <div class="preview-section-faint"></div>
+                <div class="preview-line w60"></div>
+              </div>
+            </div>
+            <div class="cv-option-card-desc">Developer aesthetic. Monospace headers, maximum whitespace, grayscale photo.</div>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <div class="cv-generate-bar">
+      <button class="btn-primary" id="generateCVBtn" onclick="generateCV('${job.id}')">Generate CV</button>
+      <span class="section-desc">Uses Claude Sonnet (~$0.033). Generates text + PDF.</span>
+    </div>
+
+    ${getReusableCVs(job.id).length ? `
+    <div class="cv-reuse-section">
+      <h3 class="cv-option-title">Or reuse an existing CV</h3>
+      <p class="cv-option-desc">These CVs were generated for other jobs and may fit this one too — free, no API call.</p>
+      <div class="cv-reuse-list">
+        ${getReusableCVs(job.id).map(j => `
+          <div class="cv-reuse-item" onclick="reuseCV('${esc(j.id)}', '${esc(job.id)}')">
+            <div class="cv-reuse-title">${esc(j.title)} at ${esc(j.company)}</div>
+            <div class="cv-reuse-meta">${(j.generatedCVLang || '?').toUpperCase()} &middot; ${j.generatedCV.length} chars</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>` : ''}
+
     <div id="cvOutput"></div>
   `;
   modal.style.display = 'flex';
@@ -1696,19 +2481,21 @@ async function generateCV(id) {
   const job = jobs.find(j => j.id === id);
   if (!job) return;
 
-  const format = document.getElementById('cvFormatSelect').value;
+  const format = document.querySelector('#formatCards .cv-option-card.selected')?.dataset.value || 'chronological';
+  const template = document.querySelector('#templateCards .cv-option-card.selected')?.dataset.value || 'classic';
   const btn = document.getElementById('generateCVBtn');
   const output = document.getElementById('cvOutput');
 
   btn.disabled = true;
   btn.textContent = 'Generating...';
-  output.innerHTML = '<div class="generating-indicator">Crafting your tailored CV...</div>';
+  output.innerHTML = '<div class="generating-indicator">Crafting your tailored CV + PDF...</div>';
 
   try {
-    const res = await fetch('/api/generate-cv', {
+    // Use the PDF endpoint to get both text and PDF
+    const res = await fetch('/api/generate-cv-pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, job, format, language: genLanguage })
+      body: JSON.stringify({ profile, job, format, language: genLanguage, jobId: job.id, template })
     });
 
     if (!res.ok) {
@@ -1717,13 +2504,20 @@ async function generateCV(id) {
     }
 
     const data = await res.json();
+    // Save to job state
+    job.generatedCV = data.cvText;
+    job.generatedCVLang = genLanguage;
+    job.generatedCVPdf = data.pdfPath;
+    saveState();
+
     output.innerHTML = `
       <div class="cover-letter-output">
-        <pre id="cvText">${esc(data.cv)}</pre>
+        <pre id="cvText">${esc(data.cvText)}</pre>
       </div>
       <div class="cover-letter-actions">
         <button class="btn-primary" onclick="copyCV()">Copy to Clipboard</button>
-        <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download as .txt</button>
+        <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download .txt</button>
+        <button class="btn-secondary" onclick="downloadCVPdf('${esc(job.id)}')">Download PDF</button>
         <button class="btn-secondary" onclick="generateCV('${job.id}')">Regenerate</button>
       </div>
     `;
@@ -1733,6 +2527,55 @@ async function generateCV(id) {
 
   btn.disabled = false;
   btn.textContent = 'Generate CV';
+}
+
+function getReusableCLs(excludeJobId) {
+  return jobs.filter(j => j.coverLetter && j.id !== excludeJobId).slice(0, 8);
+}
+
+function reuseCL(sourceJobId, targetJobId) {
+  const source = jobs.find(j => j.id === sourceJobId);
+  const target = jobs.find(j => j.id === targetJobId);
+  if (!source?.coverLetter || !target) return;
+
+  target.coverLetter = source.coverLetter;
+  target.coverLetterLang = source.coverLetterLang;
+  saveState();
+  showToast(`Cover letter reused from "${source.title}" — no API cost`, 'success');
+  renderCLOutput(target);
+}
+
+function getReusableCVs(excludeJobId) {
+  return jobs.filter(j => j.generatedCV && j.id !== excludeJobId).slice(0, 8);
+}
+
+function reuseCV(sourceJobId, targetJobId) {
+  const source = jobs.find(j => j.id === sourceJobId);
+  const target = jobs.find(j => j.id === targetJobId);
+  if (!source?.generatedCV || !target) return;
+
+  target.generatedCV = source.generatedCV;
+  target.generatedCVLang = source.generatedCVLang;
+  target.generatedCVPdf = source.generatedCVPdf;
+  saveState();
+  showToast(`CV reused from "${source.title}" — no API cost`, 'success');
+  openAICV(targetJobId);
+}
+
+function selectCVOption(card, group) {
+  const container = group === 'format' ? document.getElementById('formatCards') : document.getElementById('templateCards');
+  if (!container) return;
+  container.querySelectorAll('.cv-option-card').forEach(c => c.classList.remove('selected'));
+  card.classList.add('selected');
+}
+
+function downloadCVPdf(jobId) {
+  const job = jobs.find(j => j.id === jobId);
+  if (!job?.generatedCVPdf) return;
+  const link = document.createElement('a');
+  link.href = job.generatedCVPdf;
+  link.download = `CV-${(job.company || 'cv').replace(/[^a-zA-Z0-9]/g, '-')}-${new Date().toISOString().slice(0,10)}.pdf`;
+  link.click();
 }
 
 function copyCV() {
@@ -1761,16 +2604,32 @@ function closeCVModal() {
 }
 
 // ── Description sanitizer ──────────────────────────────────────
+const _decodeEl = typeof document !== 'undefined' ? document.createElement('textarea') : null;
+function decodeHTMLEntities(str) {
+  if (!_decodeEl || !str) return str || '';
+  _decodeEl.innerHTML = str;
+  return _decodeEl.value;
+}
+
 function renderDescription(html) {
   if (!html) return '<em class="desc-empty">No description available</em>';
+  // Decode HTML entities first (LinkedIn JSON-LD returns &lt;br&gt; etc.)
+  if (html.includes('&lt;') || html.includes('&amp;')) html = decodeHTMLEntities(html);
   return html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
     .replace(/<form[\s\S]*?<\/form>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[^>]*>/gi, '')
+    .replace(/<link[^>]*>/gi, '')
+    .replace(/<meta[^>]*>/gi, '')
     .replace(/<input[^>]*>/gi, '')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, '')
     .replace(/on\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/on\w+\s*=\s*'[^']*'/gi, '');
+    .replace(/on\w+\s*=\s*'[^']*'/gi, '')
+    .replace(/on\w+\s*=\s*[^\s>]*/gi, '')
+    .replace(/javascript\s*:/gi, 'blocked:');
 }
 
 // ── Modal ───────────────────────────────────────────────────────
@@ -1795,21 +2654,23 @@ async function openModal(id) {
 
   document.getElementById('modalBody').innerHTML = `
     <div class="modal-header">
-      <h2>${job.title}</h2>
-      <div class="company-name">${job.company} &middot; ${job.location}</div>
+      <h2>${esc(job.title)}</h2>
+      <div class="company-name">${esc(job.company)} &middot; ${esc(job.location)}${job.isOutsourcing ? ` <span class="outsourcing-badge-modal" title="${esc(job.outsourcingConfidence)} confidence: ${esc(job.outsourcingReason)}">Outsourcing / Staffing</span>` : ''}</div>
     </div>
 
     <div class="modal-meta">
       <div class="meta-item">Match: <span class="meta-value">${job.matchScore != null ? job.matchScore + '%' : 'N/A'}</span></div>
+      ${job.isOutsourcing ? `<div class="meta-item">Type: <span class="meta-value outsourcing-warning">Outsourcing firm (${esc(job.outsourcingConfidence)})</span></div>` : ''}
       <div class="meta-item">GoWork: ${job.goworkRating
         ? `<span class="meta-value" style="${ratingGradient(job.goworkRating)}">${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)</span>`
         : '<span class="meta-value" style="color:#9b8ec4">Niche</span>'}</div>
-      <div class="meta-item">Salary: <span class="meta-value">${salaryStr}</span></div>
+      <div class="meta-item">Salary: <span class="meta-value" id="modalSalary">${esc(salaryStr)}</span></div>
       <div class="meta-item">Type: <span class="meta-value">${capitalize(job.type)}</span></div>
       <div class="meta-item">Level: <span class="meta-value">${capitalize(job.experience)}</span></div>
-      <div class="meta-item">Contract: <span class="meta-value">${job.contractType}</span></div>
+      <div class="meta-item">Contract: <span class="meta-value">${esc(job.contractType || '')}</span></div>
       <div class="meta-item">Posted: <span class="meta-value">${formatDate(job.postedDate)}</span></div>
-      <div class="meta-item">Source: <span class="meta-value">${job.source}</span></div>
+      ${job.expiresAt ? `<div class="meta-item">Expires: <span class="meta-value ${new Date(job.expiresAt) < new Date() ? 'expired-text' : ''}">${formatDate(job.expiresAt)}${new Date(job.expiresAt) < new Date() ? ' (expired)' : ''}</span></div>` : ''}
+      <div class="meta-item">Source: <span class="meta-value">${esc(job.source || '')}</span></div>
     </div>
 
     <div class="modal-skills">
@@ -1819,7 +2680,7 @@ async function openModal(id) {
         const cls = level === 'nice to have' ? 'skill-tag nice-to-have'
           : (level && /^[ABC]\d/i.test(level)) ? 'skill-tag language'
           : 'skill-tag';
-        const badge = level ? ` <small>(${level})</small>` : '';
+        const badge = level ? ` <small>(${esc(level)})</small>` : '';
         return `<span class="${cls}">${esc(name)}${badge}</span>`;
       }).join('')}
     </div>
@@ -1839,7 +2700,7 @@ async function openModal(id) {
     <div class="modal-notes">
       <label>Personal Notes</label>
       <textarea id="jobNotes" placeholder="Add your notes about this job..."
-        oninput="updateNotes('${job.id}', this.value)">${job.notes || ''}</textarea>
+        oninput="updateNotes('${job.id}', this.value)">${esc(job.notes || '')}</textarea>
     </div>
 
     ${job.coverLetter ? `<div class="modal-cl-section">
@@ -1855,7 +2716,7 @@ async function openModal(id) {
         <span>Interview Prep</span>
         ${!job.interviewPrep ? `<button class="btn-secondary" onclick="generateInterviewPrep('${job.id}')">Generate Prep Sheet</button>` : ''}
       </div>
-      <div id="modalPrepContent">${job.interviewPrep ? `<div class="prep-content">${job.interviewPrep.replace(/\n/g, '<br>')}</div>` : ''}</div>
+      <div id="modalPrepContent">${job.interviewPrep ? `<div class="prep-content">${esc(job.interviewPrep).replace(/\n/g, '<br>')}</div>` : ''}</div>
     </div>` : ''}
 
     <div class="modal-company-actions">
@@ -1863,7 +2724,7 @@ async function openModal(id) {
       <button class="btn-secondary btn-danger" onclick="blockCompany('${esc(job.company)}'); closeModal();" title="Hide all jobs from this company">Block company</button>
     </div>
 
-    <a class="modal-link" href="${job.url}" target="_blank" rel="noopener">Open on ${job.source} &rarr;</a>
+    <a class="modal-link" href="${esc(job.url || '')}" target="_blank" rel="noopener">Open on ${esc(job.source || '')} &rarr;</a>
   `;
 
   document.getElementById('jobModal').style.display = 'flex';
@@ -1880,6 +2741,22 @@ async function openModal(id) {
         descEl.innerHTML = renderDescription(data.description);
       } else {
         descEl.innerHTML = '<em class="desc-empty">No description available</em>';
+      }
+      if (data.salary && job.salaryMin === null) {
+        job.salaryMin = data.salary.min;
+        job.salaryMax = data.salary.max;
+        const salaryEl = document.getElementById('modalSalary');
+        if (salaryEl) {
+          let updatedSalaryStr;
+          if (job.salaryMin && job.salaryMax) {
+            updatedSalaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo`;
+          } else if (job.salaryMin) {
+            updatedSalaryStr = `${job.salaryMin.toLocaleString()}+ PLN/mo`;
+          } else if (job.salaryMax) {
+            updatedSalaryStr = `up to ${job.salaryMax.toLocaleString()} PLN/mo`;
+          }
+          if (updatedSalaryStr) salaryEl.textContent = updatedSalaryStr;
+        }
       }
     } catch {
       const descEl = document.getElementById('modalDesc');
@@ -1906,8 +2783,6 @@ function setStatus(id, newStatus) {
     const followUp = new Date();
     followUp.setDate(followUp.getDate() + 14);
     job.followUpDate = followUp.toISOString().split('T')[0];
-    // Auto-generate cover letter in background
-    if (!job.coverLetter) autoGenerateCL(job);
   }
   if (newStatus === 'interview' && prevStatus !== 'interview') {
     job.interviewAt = new Date().toISOString();
@@ -1971,12 +2846,739 @@ function getDateAge(dateStr) {
   return Math.floor((now - posted) / (1000 * 60 * 60 * 24));
 }
 
+// ── Auto Apply ──────────────────────────────────────────────────
+
+let applyQueue = [];
+let applySettings = { minScore: 80, dailyCap: 10, autoQueue: true };
+let applyDailyCount = 0;
+let applyLog = [];
+let applySSE = null;
+let credentialStatus = { enabled: false, portals: [] };
+
+async function loadApplyQueue() {
+  try {
+    const res = await fetch('/api/apply-queue');
+    const data = await res.json();
+    applyQueue = data.queue || [];
+    applySettings = data.settings || applySettings;
+    applyDailyCount = data.dailyCount?.[new Date().toISOString().slice(0, 10)] || 0;
+    applyLog = data.recentLog || [];
+  } catch { /* server offline */ }
+
+  try {
+    const res = await fetch('/api/credentials/status');
+    credentialStatus = await res.json();
+  } catch { /* ignore */ }
+
+  renderAutoApply();
+}
+
+function renderAutoApply() {
+  // Daily badge
+  const badge = document.getElementById('applyDailyBadge');
+  if (badge) badge.textContent = `${applyDailyCount}/${applySettings.dailyCap} today`;
+
+  // Pending cards
+  const pendingItems = applyQueue.filter(q => ['queued', 'generating', 'ready', 'gen_failed'].includes(q.state));
+  const approvedItems = applyQueue.filter(q => ['approved', 'applying'].includes(q.state));
+  const doneItems = applyQueue.filter(q => ['success', 'failed'].includes(q.state));
+
+  document.getElementById('pendingCount').textContent = pendingItems.length;
+  document.getElementById('approvedCount').textContent = approvedItems.length;
+  document.getElementById('historyCount').textContent = (doneItems.length + applyLog.length);
+
+  const pendingEl = document.getElementById('pendingCards');
+  if (pendingItems.length === 0) {
+    pendingEl.innerHTML = '<div class="empty-state"><span class="material-symbols-outlined">inbox</span><h3>No jobs in queue</h3><p>Jobs matching your criteria will appear here</p></div>';
+  } else {
+    pendingEl.innerHTML = pendingItems.map(item => renderQueueCard(item, 'pending')).join('');
+  }
+
+  const approvedEl = document.getElementById('approvedCards');
+  if (approvedItems.length === 0) {
+    approvedEl.innerHTML = '<div class="empty-state"><span class="material-symbols-outlined">done_all</span><h3>No approved jobs</h3><p>Approve queued jobs to move them here</p></div>';
+  } else {
+    approvedEl.innerHTML = approvedItems.map(item => renderQueueCard(item, 'approved')).join('');
+  }
+
+  // History
+  const historyEl = document.getElementById('historyCards');
+  const allHistory = [
+    ...doneItems.map(i => ({ ...i, fromQueue: true })),
+    ...applyLog.map(l => ({ ...l, fromLog: true }))
+  ].sort((a, b) => new Date(b.appliedAt || b.queuedAt || 0) - new Date(a.appliedAt || a.queuedAt || 0))
+    .slice(0, 30);
+
+  if (allHistory.length === 0) {
+    historyEl.innerHTML = '<div class="empty-state"><span class="material-symbols-outlined">history</span><h3>No application history</h3><p>Completed applications will appear here</p></div>';
+  } else {
+    historyEl.innerHTML = allHistory.map(entry => {
+      const isSuccess = entry.state === 'success' || entry.result === 'success';
+      const time = entry.appliedAt ? new Date(entry.appliedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+      const date = entry.appliedAt ? new Date(entry.appliedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+      return `<div class="history-entry">
+        <span class="history-icon ${isSuccess ? 'success' : 'failed'}">${isSuccess ? '&#10004;' : '&#10008;'}</span>
+        <span class="history-title">${esc(entry.jobTitle || '')} at ${esc(entry.company || entry.jobCompany || '')}</span>
+        <span class="history-detail">${esc(entry.portal || '')}${entry.error ? ' — ' + esc(entry.error.slice(0, 50)) : ''}${entry.duration ? ' (' + entry.duration + 's)' : ''}</span>
+        <span class="history-time">${date} ${time}</span>
+      </div>`;
+    }).join('');
+  }
+}
+
+function renderQueueCard(item, mode) {
+  const scoreHue = (item.matchScore / 100) * 120;
+  const stateClass = `state-${item.state}`;
+  const stateLabel = {
+    queued: 'Queued', generating: 'Generating...', ready: 'Ready',
+    gen_failed: 'Gen Failed', approved: 'Approved', applying: 'Applying...',
+    success: 'Success', failed: 'Failed'
+  }[item.state] || item.state;
+
+  const clPreview = item.coverLetter ? item.coverLetter.slice(0, 100) + '...' : '';
+  const cvPreview = item.cvText ? item.cvText.slice(0, 100) + '...' : '';
+
+  let actions = '';
+  if (mode === 'pending' && (item.state === 'ready' || item.state === 'gen_failed')) {
+    actions = `
+      <button class="btn-approve" onclick="approveQueueItem('${esc(item.jobId)}')">&#10004; Approve</button>
+      <button class="btn-reject" onclick="rejectQueueItem('${esc(item.jobId)}')">&#10008; Reject</button>
+      ${item.coverLetter ? `<button onclick="previewQueueCL('${esc(item.jobId)}')">View CL</button>` : ''}
+      ${item.cvText ? `<button onclick="previewQueueCV('${esc(item.jobId)}')">View CV</button>` : ''}
+    `;
+  } else if (mode === 'approved' && item.state === 'approved') {
+    actions = `<button class="btn-reject" onclick="rejectQueueItem('${esc(item.jobId)}')">Remove</button>`;
+  }
+
+  return `<div class="queue-card">
+    <div class="queue-card-header">
+      <div>
+        <div class="queue-card-title">${esc(item.jobTitle || '')}</div>
+        <div class="queue-card-company">${esc(item.jobCompany || '')}</div>
+      </div>
+    </div>
+    <div class="queue-card-meta">
+      <span class="queue-card-badge score" style="background:hsl(${scoreHue},70%,35%)">${item.matchScore}%</span>
+      <span class="queue-card-badge portal">${esc(item.portal || '')}</span>
+      <span class="queue-card-badge state ${stateClass}">${stateLabel}</span>
+    </div>
+    ${clPreview ? `<div class="queue-card-preview">${esc(clPreview)}</div>` : ''}
+    ${item.error ? `<div class="queue-card-preview" style="color:#f87171">Error: ${esc(item.error.slice(0, 100))}</div>` : ''}
+    <div class="queue-card-actions">${actions}</div>
+  </div>`;
+}
+
+async function approveQueueItem(jobId) {
+  try {
+    await fetch(`/api/apply-queue/${encodeURIComponent(jobId)}/approve`, { method: 'PUT' });
+    await loadApplyQueue();
+  } catch (err) {
+    console.error('Approve failed:', err);
+  }
+}
+
+async function rejectQueueItem(jobId) {
+  try {
+    await fetch(`/api/apply-queue/${encodeURIComponent(jobId)}/reject`, { method: 'PUT' });
+    await loadApplyQueue();
+  } catch (err) {
+    console.error('Reject failed:', err);
+  }
+}
+
+async function processQueue() {
+  const btn = document.getElementById('processQueueBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Processing...'; }
+
+  try {
+    const res = await fetch('/api/apply-queue/process', { method: 'POST' });
+    const data = await res.json();
+    if (data.status === 'already_processing') {
+      showToast('Already processing queue', 'info');
+    } else {
+      showToast('Processing started — watch for updates', 'success');
+    }
+  } catch (err) {
+    showToast('Failed to start processing', 'error');
+  }
+
+  // Re-enable after a delay (SSE will update the UI)
+  setTimeout(() => {
+    if (btn) { btn.disabled = false; btn.textContent = 'Process Approved'; }
+  }, 5000);
+}
+
+function previewQueueCL(jobId) {
+  const item = applyQueue.find(q => q.jobId === jobId);
+  if (!item?.coverLetter) return;
+  document.getElementById('coverLetterBody').innerHTML =
+    `<h2>Cover Letter Preview</h2><pre style="white-space:pre-wrap;font-family:inherit">${esc(item.coverLetter)}</pre>`;
+  document.getElementById('coverLetterModal').style.display = 'flex';
+}
+
+function previewQueueCV(jobId) {
+  const item = applyQueue.find(q => q.jobId === jobId);
+  if (!item?.cvText) return;
+  document.getElementById('coverLetterBody').innerHTML =
+    `<h2>CV Preview</h2><pre style="white-space:pre-wrap;font-family:inherit">${esc(item.cvText)}</pre>`;
+  document.getElementById('coverLetterModal').style.display = 'flex';
+}
+
+async function queueHighScoreJobs() {
+  if (!applySettings.autoQueue) return;
+  const threshold = applySettings.minScore || 80;
+  const eligible = jobs.filter(j =>
+    (j.matchScore || 0) >= threshold &&
+    j.status !== 'applied' && j.status !== 'rejected' && j.status !== 'hidden' &&
+    !applyQueue.some(q => q.jobId === j.id)
+  );
+  if (!eligible.length) return;
+
+  try {
+    await fetch('/api/apply-queue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jobs: eligible.slice(0, 20).map(j => ({
+          jobId: j.id,
+          jobData: j,
+          matchScore: j.matchScore
+        }))
+      })
+    });
+    await loadApplyQueue();
+  } catch { /* ignore */ }
+}
+
+async function saveApplySettings() {
+  const minScore = Number(document.getElementById('settingMinScore')?.value) || 80;
+  const dailyCap = Number(document.getElementById('settingDailyCap')?.value) || 10;
+  const autoQueue = document.getElementById('settingAutoQueue')?.checked ?? true;
+
+  try {
+    const res = await fetch('/api/apply-queue/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minScore, dailyCap, autoQueue })
+    });
+    applySettings = await res.json();
+    showToast('Settings saved', 'success');
+    renderAutoApply();
+  } catch {
+    showToast('Failed to save settings', 'error');
+  }
+}
+
+async function saveCredential(portal) {
+  const row = document.querySelector(`.credential-row[data-portal="${portal}"]`);
+  if (!row) return;
+  const email = row.querySelector('.cred-email')?.value;
+  const password = row.querySelector('.cred-password')?.value;
+  if (!email || !password) { showToast('Enter email and password', 'error'); return; }
+
+  try {
+    const res = await fetch('/api/credentials', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portal, email, password })
+    });
+    const data = await res.json();
+    if (data.saved) {
+      showToast(`Credentials saved for ${portal}`, 'success');
+      row.querySelector('.cred-email').value = '';
+      row.querySelector('.cred-password').value = '';
+      // Refresh status
+      const statusRes = await fetch('/api/credentials/status');
+      credentialStatus = await statusRes.json();
+      updateCredentialIndicators();
+    } else {
+      showToast(data.error || 'Failed to save', 'error');
+    }
+  } catch {
+    showToast('Failed to save credentials', 'error');
+  }
+}
+
+let sessionStatus = {};
+
+async function loadSessionStatus() {
+  try {
+    const res = await fetch('/api/session/status');
+    sessionStatus = await res.json();
+  } catch { sessionStatus = {}; }
+  updateSessionIndicators();
+}
+
+function updateSessionIndicators() {
+  document.querySelectorAll('.session-row').forEach(row => {
+    const portal = row.dataset.portal;
+    const statusEl = row.querySelector('.session-status');
+    const s = sessionStatus[portal];
+    if (!statusEl) return;
+
+    if (s?.hasCookies && !s.isExpired) {
+      statusEl.textContent = `Active — expires in ${s.expiresIn}`;
+      statusEl.className = 'session-status session-active';
+    } else if (s?.hasCookies && s.isExpired) {
+      statusEl.textContent = 'Expired — re-login needed';
+      statusEl.className = 'session-status session-expired';
+    } else {
+      statusEl.textContent = 'No session';
+      statusEl.className = 'session-status session-none';
+    }
+  });
+}
+
+function updateCredentialIndicators() {
+  // Now delegates to session-based indicators
+  loadSessionStatus();
+}
+
+async function startPortalLogin(portal) {
+  const row = document.querySelector(`.session-row[data-portal="${portal}"]`);
+  const loginBtn = row?.querySelector('.btn-login-portal');
+  const captureBtn = row?.querySelector('.btn-capture-session');
+
+  if (loginBtn) { loginBtn.disabled = true; loginBtn.textContent = 'Opening...'; }
+
+  try {
+    const res = await fetch('/api/session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portal })
+    });
+    const data = await res.json();
+    if (data.error) { showToast(data.error, 'error'); return; }
+
+    showToast(`Browser opened for ${portal} — log in manually, then click "Done"`, 'info');
+    if (loginBtn) loginBtn.style.display = 'none';
+    if (captureBtn) { captureBtn.style.display = 'inline-block'; captureBtn.dataset.sessionId = data.sessionId; }
+  } catch (err) {
+    showToast(`Failed to open browser: ${err.message}`, 'error');
+  } finally {
+    if (loginBtn) { loginBtn.disabled = false; loginBtn.textContent = 'Login'; }
+  }
+}
+
+async function capturePortalSession(portal) {
+  const row = document.querySelector(`.session-row[data-portal="${portal}"]`);
+  const loginBtn = row?.querySelector('.btn-login-portal');
+  const captureBtn = row?.querySelector('.btn-capture-session');
+
+  if (captureBtn) { captureBtn.disabled = true; captureBtn.textContent = 'Capturing...'; }
+
+  try {
+    const res = await fetch('/api/session/capture', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portal })
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(data.error, 'error');
+    } else {
+      showToast(`${portal}: ${data.cookieCount} cookies captured — session active until ${new Date(data.expiresAt).toLocaleDateString()}`, 'success');
+    }
+    await loadSessionStatus();
+  } catch (err) {
+    showToast(`Capture failed: ${err.message}`, 'error');
+  } finally {
+    if (captureBtn) { captureBtn.style.display = 'none'; captureBtn.disabled = false; captureBtn.textContent = 'Done'; }
+    if (loginBtn) loginBtn.style.display = 'inline-block';
+  }
+}
+
+function initApplySSE() {
+  if (applySSE) return;
+  try {
+    applySSE = new EventSource('/api/apply-events');
+    applySSE.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        handleApplyEvent(data);
+      } catch { /* ignore */ }
+    };
+    applySSE.onerror = () => {
+      // Reconnect after 5s
+      applySSE?.close();
+      applySSE = null;
+      setTimeout(initApplySSE, 5000);
+    };
+  } catch { /* ignore */ }
+}
+
+function handleApplyEvent(event) {
+  const statusBar = document.getElementById('applyStatusBar');
+  const statusText = document.getElementById('applyStatusText');
+
+  switch (event.type) {
+    case 'applying':
+      if (statusBar) statusBar.style.display = 'flex';
+      if (statusText) statusText.textContent = `Applying to ${event.jobTitle || event.jobId} on ${event.portal}...`;
+      break;
+    case 'success':
+      showToast(`Applied to ${event.jobTitle || 'job'} on ${event.portal}`, 'success');
+      loadApplyQueue();
+      break;
+    case 'failed':
+      showToast(`Failed: ${event.error || 'unknown error'}`, 'error');
+      loadApplyQueue();
+      break;
+    case 'daily_cap_reached':
+      if (statusText) statusText.textContent = 'Daily cap reached';
+      showToast('Daily application cap reached', 'error');
+      break;
+    case 'paused':
+      if (statusText) statusText.textContent = `Paused: ${event.reason}`;
+      showToast(`Auto-apply paused: ${event.reason}`, 'error');
+      break;
+    case 'processing_complete':
+      if (statusBar) statusBar.style.display = 'none';
+      loadApplyQueue();
+      const btn = document.getElementById('processQueueBtn');
+      if (btn) { btn.disabled = false; btn.textContent = 'Process Approved'; }
+      break;
+    case 'waiting':
+      if (statusText) statusText.textContent = `Waiting before next application...`;
+      break;
+  }
+}
+
+function showToast(msg, severity = 'info') {
+  // Simple toast — reuse existing pattern or create temporary element
+  const existing = document.querySelector('.toast-msg');
+  if (existing) existing.remove();
+  const toast = document.createElement('div');
+  toast.className = `toast-msg toast-${severity}`;
+  toast.textContent = msg;
+  document.body.appendChild(toast);
+  const timeout = severity === 'error' ? 6000 : 4000;
+  setTimeout(() => toast.remove(), timeout);
+}
+
+// ── Portal Profile Sync ─────────────────────────────────────────
+
+let syncFields = {};
+let syncLabels = {};
+let syncStatus = {};
+let syncConflicts = [];
+let syncResolutions = {};
+
+async function loadSyncData() {
+  try {
+    const fieldsRes = await fetch('/api/profile-sync/fields');
+    const fieldsData = await fieldsRes.json();
+    syncFields = fieldsData.fields || {};
+    syncLabels = fieldsData.labels || {};
+  } catch { /* server offline */ }
+
+  try {
+    const statusRes = await fetch('/api/profile-sync/status');
+    syncStatus = await statusRes.json();
+  } catch { /* ignore */ }
+
+  renderSyncPortalGrid();
+}
+
+function renderSyncPortalGrid() {
+  const grid = document.getElementById('syncPortalGrid');
+  if (!grid) return;
+
+  const portals = Object.keys(syncFields);
+  const storedPortals = credentialStatus.portals || [];
+
+  grid.innerHTML = portals.map(portal => {
+    const hasCreds = storedPortals.includes(portal);
+    const fields = syncFields[portal] || {};
+    const pushFields = fields.push || [];
+    const pullFields = fields.pull || [];
+    const canUpload = fields.upload;
+    const allFields = [...new Set([...pushFields, ...pullFields])];
+    const history = syncStatus.perPortal?.[portal] || {};
+    const lastSync = history.lastPush || history.lastPull || history.lastUpload;
+    const statusText = lastSync ? `Last: ${new Date(lastSync).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : (hasCreds ? 'Not synced' : 'No credentials');
+
+    return `<div class="sync-portal-card" data-portal="${esc(portal)}">
+      <div class="sync-portal-header">
+        <span class="sync-portal-name">${esc(portal)}</span>
+        <span class="sync-portal-status">${statusText}</span>
+      </div>
+      ${allFields.length ? `<div class="sync-field-checks">
+        ${allFields.map(f => `<label><input type="checkbox" checked data-field="${f}" data-portal="${esc(portal)}"> ${syncLabels[f] || f}</label>`).join('')}
+      </div>` : '<div class="sync-field-checks" style="font-size:0.8rem;color:var(--text-muted)">CV upload only</div>'}
+      <div class="sync-portal-actions">
+        ${pushFields.length ? `<button onclick="syncPush('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>Push</button>` : ''}
+        ${pullFields.length ? `<button onclick="syncPull('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>Pull</button>` : ''}
+        ${canUpload ? `<button onclick="syncUploadCV('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>CV</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function getSelectedFields(portal) {
+  const checks = document.querySelectorAll(`.sync-portal-card[data-portal="${portal}"] input[type="checkbox"]:checked`);
+  return Array.from(checks).map(cb => cb.dataset.field);
+}
+
+function setSyncProgress(show, label, percent) {
+  const container = document.getElementById('syncProgressContainer');
+  const fill = document.getElementById('syncProgressFill');
+  const labelEl = document.getElementById('syncProgressLabel');
+  if (container) container.style.display = show ? 'block' : 'none';
+  if (fill) fill.style.width = `${percent || 0}%`;
+  if (labelEl) labelEl.textContent = label || '';
+}
+
+async function syncPush(portal) {
+  const fields = getSelectedFields(portal);
+  if (!fields.length) { showToast('No fields selected', 'error'); return; }
+
+  setSyncProgress(true, `Pushing to ${portal}...`, 30);
+  try {
+    const res = await fetch('/api/profile-sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portal, profile, fields })
+    });
+    const data = await res.json();
+    if (data.error) { showToast(`Error: ${data.error}`, 'error'); }
+    else {
+      const updated = data.fieldsUpdated?.length || 0;
+      const failed = data.fieldsFailed?.length || 0;
+      showToast(`${portal}: ${updated} updated${failed ? `, ${failed} failed` : ''}`, 'success');
+    }
+    await loadSyncData();
+  } catch (err) {
+    showToast(`Push failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+async function syncPull(portal) {
+  setSyncProgress(true, `Pulling from ${portal}...`, 30);
+  try {
+    const res = await fetch('/api/profile-sync/pull', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portal })
+    });
+    const data = await res.json();
+    if (data.error) { showToast(`Error: ${data.error}`, 'error'); return; }
+    if (data.profile) {
+      // Show pulled data and let user review before applying
+      showPullReview(portal, data.profile);
+    }
+    await loadSyncData();
+  } catch (err) {
+    showToast(`Pull failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+async function syncUploadCV(portal) {
+  setSyncProgress(true, `Uploading CV to ${portal}...`, 30);
+  try {
+    // Check if we have a recent CV, otherwise generate one
+    const res = await fetch('/api/profile-sync/generate-and-upload-cv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile, language: genLanguage || 'en', portals: [portal] })
+    });
+    const data = await res.json();
+    if (data.error) { showToast(`Error: ${data.error}`, 'error'); }
+    else {
+      const success = data.uploads?.filter(u => u.success).length || 0;
+      showToast(`CV uploaded to ${success} portal(s)`, 'success');
+    }
+    await loadSyncData();
+  } catch (err) {
+    showToast(`CV upload failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+async function syncPushAll() {
+  const portals = Object.keys(syncFields).filter(p => {
+    const fields = syncFields[p];
+    return fields.push?.length > 0 && (credentialStatus.portals || []).includes(p);
+  });
+  if (!portals.length) { showToast('No portals with credentials and push support', 'error'); return; }
+
+  setSyncProgress(true, 'Pushing to all portals...', 10);
+  const allFields = [...new Set(portals.flatMap(p => getSelectedFields(p)))];
+  try {
+    const res = await fetch('/api/profile-sync/push-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile, fields: allFields, portals })
+    });
+    const data = await res.json();
+    const successes = (data.results || []).filter(r => r.success).length;
+    showToast(`Pushed to ${successes}/${portals.length} portals`, 'success');
+    await loadSyncData();
+  } catch (err) {
+    showToast(`Push all failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+async function syncPullAll() {
+  const portals = Object.keys(syncFields).filter(p => {
+    const fields = syncFields[p];
+    return fields.pull?.length > 0 && (credentialStatus.portals || []).includes(p);
+  });
+  if (!portals.length) { showToast('No portals with credentials and pull support', 'error'); return; }
+
+  setSyncProgress(true, 'Pulling from all portals...', 10);
+  try {
+    const res = await fetch('/api/profile-sync/pull-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portals, localProfile: profile })
+    });
+    const data = await res.json();
+    if (data.conflicts?.length) {
+      showConflictModal(data.conflicts, data.merged);
+    } else if (data.merged) {
+      showPullReview('All Portals', data.merged);
+    }
+    await loadSyncData();
+  } catch (err) {
+    showToast(`Pull all failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+async function syncUploadCVAll() {
+  const portals = Object.keys(syncFields).filter(p =>
+    syncFields[p].upload && (credentialStatus.portals || []).includes(p));
+  if (!portals.length) { showToast('No portals with credentials', 'error'); return; }
+
+  setSyncProgress(true, 'Generating and uploading CV...', 10);
+  try {
+    const res = await fetch('/api/profile-sync/generate-and-upload-cv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile, language: genLanguage || 'en', portals })
+    });
+    const data = await res.json();
+    const successes = (data.uploads || []).filter(u => u.success).length;
+    showToast(`CV uploaded to ${successes}/${portals.length} portals`, 'success');
+    await loadSyncData();
+  } catch (err) {
+    showToast(`CV upload failed: ${err.message}`, 'error');
+  }
+  setSyncProgress(false);
+}
+
+function showPullReview(source, pulledProfile) {
+  // Show the pulled profile in the conflict modal for review
+  const conflicts = [];
+  for (const [field, value] of Object.entries(pulledProfile)) {
+    if (field.startsWith('_')) continue; // skip internal fields
+    if (value === undefined || value === null) continue;
+    const currentValue = profile[field];
+    if (JSON.stringify(value) !== JSON.stringify(currentValue)) {
+      conflicts.push({
+        field,
+        type: 'priority',
+        current: currentValue,
+        recommended: value,
+        recommendedSource: source
+      });
+    }
+  }
+  if (conflicts.length) {
+    showConflictModal(conflicts, pulledProfile);
+  } else {
+    showToast('No changes detected from pull', 'info');
+  }
+}
+
+function showConflictModal(conflicts, mergedProfile) {
+  syncConflicts = conflicts;
+  syncResolutions = {};
+
+  const list = document.getElementById('conflictList');
+  list.innerHTML = conflicts.map((c, i) => {
+    const fieldLabel = syncLabels[c.field] || c.field;
+    const currentStr = Array.isArray(c.current) ? c.current.join(', ') : (c.current || '(empty)');
+    const recommendedStr = Array.isArray(c.recommended) ? c.recommended.join(', ') : (c.recommended || '(empty)');
+
+    if (c.type === 'union' && c.newItems) {
+      return `<div class="conflict-item">
+        <div class="conflict-field-name">${esc(fieldLabel)} &mdash; ${c.newItems.length} new found</div>
+        <div class="conflict-values">
+          <div class="conflict-value selected" data-idx="${i}" data-choice="add" onclick="selectConflict(${i},'add')">
+            <span class="conflict-source">Add all</span>
+            <span class="conflict-text">${c.newItems.map(s => esc(s)).join(', ')}</span>
+          </div>
+          <div class="conflict-value" data-idx="${i}" data-choice="skip" onclick="selectConflict(${i},'skip')">
+            <span class="conflict-source">Skip</span>
+            <span class="conflict-text">Keep current only</span>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    return `<div class="conflict-item">
+      <div class="conflict-field-name">${esc(fieldLabel)}</div>
+      <div class="conflict-values">
+        <div class="conflict-value" data-idx="${i}" data-choice="current" onclick="selectConflict(${i},'current')">
+          <span class="conflict-source">Current</span>
+          <span class="conflict-text">${esc(String(currentStr).slice(0, 100))}</span>
+        </div>
+        <div class="conflict-value selected" data-idx="${i}" data-choice="recommended" onclick="selectConflict(${i},'recommended')">
+          <span class="conflict-source">${esc(c.recommendedSource || 'Portal')}</span>
+          <span class="conflict-text">${esc(String(recommendedStr).slice(0, 100))}</span>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Default: accept all recommendations
+  conflicts.forEach((c, i) => {
+    syncResolutions[i] = c.type === 'union' ? 'add' : 'recommended';
+  });
+
+  document.getElementById('syncConflictModal').style.display = 'flex';
+}
+
+function selectConflict(idx, choice) {
+  syncResolutions[idx] = choice;
+  // Update UI
+  document.querySelectorAll(`.conflict-value[data-idx="${idx}"]`).forEach(el => {
+    el.classList.toggle('selected', el.dataset.choice === choice);
+  });
+}
+
+function applyConflictResolutions() {
+  for (const [idxStr, choice] of Object.entries(syncResolutions)) {
+    const conflict = syncConflicts[Number(idxStr)];
+    if (!conflict) continue;
+
+    if (choice === 'recommended') {
+      profile[conflict.field] = conflict.recommended;
+    } else if (choice === 'add' && conflict.type === 'union') {
+      const current = Array.isArray(profile[conflict.field]) ? profile[conflict.field] : [];
+      profile[conflict.field] = [...new Set([...current, ...conflict.newItems])];
+    }
+    // 'current' and 'skip' = no change
+  }
+
+  saveProfile();
+  loadProfileForm();
+  document.getElementById('syncConflictModal').style.display = 'none';
+  showToast('Profile updated from sync', 'success');
+}
+
 // ── Event listeners ─────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   loadData();
 
-  // Search
-  document.getElementById('searchInput').addEventListener('input', render);
+  // Search (debounced — resets pagination)
+  const debouncedSearchRender = debounce(() => { visibleCount = 50; render(); }, 300);
+  document.getElementById('searchInput').addEventListener('input', debouncedSearchRender);
 
   // View toggle (table/cards)
   document.querySelectorAll('.view-btn').forEach(btn => {
@@ -1991,24 +3593,80 @@ document.addEventListener('DOMContentLoaded', () => {
     filterToggle.classList.toggle('active');
   });
 
-  // Checkbox and radio filters
-  filterPanel.addEventListener('change', render);
+  // Clear all filters button
+  document.getElementById('clearAllFilters')?.addEventListener('click', clearAllFilters);
 
-  // Source toggle buttons
+  // Checkbox and radio filters (immediate, resets pagination)
+  filterPanel.addEventListener('change', () => { visibleCount = 50; render(); });
+
+  // Filter keyword tags
+  renderFilterKeywords();
+  document.getElementById('addFilterKeyword')?.addEventListener('click', addFilterKeyword);
+  document.getElementById('filterKeywordInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addFilterKeyword(); }
+  });
+
+  // Source toggle buttons (resets pagination)
   document.querySelectorAll('.source-toggle').forEach(btn => {
     btn.addEventListener('click', () => {
       btn.classList.toggle('active');
+      visibleCount = 50;
       render();
     });
   });
 
-  // Tabs
-  document.querySelectorAll('.tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  // Sidebar navigation (replaces old tab navigation)
+  document.querySelectorAll('.sidebar-item').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active'));
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-      tab.classList.add('active');
-      document.getElementById(tab.dataset.tab + 'Tab').classList.add('active');
+      item.classList.add('active');
+      document.getElementById(item.dataset.tab + 'Tab').classList.add('active');
+    });
+  });
+
+  // Profile Sync
+  loadSyncData();
+  document.getElementById('pushAllPortals')?.addEventListener('click', syncPushAll);
+  document.getElementById('pullAllPortals')?.addEventListener('click', syncPullAll);
+  document.getElementById('uploadCvAll')?.addEventListener('click', syncUploadCVAll);
+  document.getElementById('syncConflictClose')?.addEventListener('click', () => {
+    document.getElementById('syncConflictModal').style.display = 'none';
+  });
+  document.getElementById('syncConflictModal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) e.target.style.display = 'none';
+  });
+  document.getElementById('applyConflictResolution')?.addEventListener('click', applyConflictResolutions);
+  document.getElementById('cancelConflictResolution')?.addEventListener('click', () => {
+    document.getElementById('syncConflictModal').style.display = 'none';
+  });
+
+  // Auto Apply tab
+  loadApplyQueue();
+  initApplySSE();
+  initScrapeSSE();
+
+  document.getElementById('processQueueBtn')?.addEventListener('click', processQueue);
+  document.getElementById('applySettingsBtn')?.addEventListener('click', () => {
+    document.getElementById('settingMinScore').value = applySettings.minScore;
+    document.getElementById('settingDailyCap').value = applySettings.dailyCap;
+    document.getElementById('settingAutoQueue').checked = applySettings.autoQueue;
+    updateCredentialIndicators();
+    document.getElementById('applySettingsModal').style.display = 'flex';
+  });
+  document.getElementById('applySettingsClose')?.addEventListener('click', () => {
+    document.getElementById('applySettingsModal').style.display = 'none';
+  });
+  document.getElementById('applySettingsModal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) e.target.style.display = 'none';
+  });
+  document.getElementById('saveApplySettings')?.addEventListener('click', saveApplySettings);
+
+  // Credential save buttons
+  document.querySelectorAll('.btn-save-cred').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const row = btn.closest('.credential-row');
+      if (row) saveCredential(row.dataset.portal);
     });
   });
 
@@ -2035,6 +3693,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Profile save
   document.getElementById('saveProfile').addEventListener('click', saveProfile);
+
+  // Profile photo upload
+  document.getElementById('profilePhotoUpload')?.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 500000) { showToast('Photo too large (max 500KB)', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      profile.photo = reader.result; // base64 data URL
+      saveState();
+      loadProfileForm();
+      showToast('Photo saved', 'success');
+    };
+    reader.readAsDataURL(file);
+  });
+  document.getElementById('removePhoto')?.addEventListener('click', () => {
+    profile.photo = null;
+    saveState();
+    loadProfileForm();
+    showToast('Photo removed', 'success');
+  });
 
   // Alerts
   updateAlertButton();

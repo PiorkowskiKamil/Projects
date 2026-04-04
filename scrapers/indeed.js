@@ -1,6 +1,89 @@
 // Indeed scraper — uses curl subprocess to bypass TLS fingerprinting
 import { execSync } from 'child_process';
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
+
+/**
+ * Parse salary data from Indeed's mosaic job object.
+ * Indeed exposes salary in several overlapping fields depending on the job:
+ *   job.extractedSalary   — { min, max, type: 'yearly'|'monthly'|'hourly' }
+ *   job.salarySnippet     — plain-text string e.g. "15 000–25 000 PLN/mies."
+ *   job.salary            — plain-text fallback string
+ *
+ * Returns { min: null, max: null } when no salary data is present.
+ */
+function parseSalaryFromJob(job) {
+  // 1. Structured extractedSalary object — most reliable
+  const ext = job.extractedSalary;
+  if (ext && (ext.min != null || ext.max != null)) {
+    let min = ext.min != null ? Number(ext.min) : null;
+    let max = ext.max != null ? Number(ext.max) : null;
+    const type = (ext.type || '').toLowerCase();
+
+    if (type === 'yearly' || type === 'annual') {
+      if (min != null) min = Math.round(min / 12);
+      if (max != null) max = Math.round(max / 12);
+    } else if (type === 'hourly') {
+      if (min != null) min = Math.round(min * 168);
+      if (max != null) max = Math.round(max * 168);
+    }
+    // Catch annual disguised as large monthly values (> 100k)
+    if (min != null && min > 100000) min = Math.round(min / 12);
+    if (max != null && max > 100000) max = Math.round(max / 12);
+
+    if (min != null || max != null) return { min, max };
+  }
+
+  // 2. Plain-text salary snippet fields — parse manually
+  const rawText = job.salarySnippet || job.salary || job.salaryText || '';
+  if (!rawText) return { min: null, max: null };
+
+  const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(rawText);
+  const isHourly = /\/(h|hr|hour|godz)/i.test(rawText);
+  const hasTys = /tys\.?/i.test(rawText);
+
+  // Strip whitespace, currency symbols, unit words (PLN, mies., tys., h, etc.) and stray dots
+  // before running range regex — same approach as pracuj.js parseSalary
+  const cleaned = rawText
+    .replace(/\s/g, '')
+    .replace(/[zł$€£]/g, '')
+    .replace(/[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '')
+    .replace(/\./g, '');
+  const rangeMatch = cleaned.match(/([\d,]+)[–\-~]([\d,]+)/);
+
+  const parse = (s) => {
+    const parts = s.split(',');
+    if (parts.length === 1) return parseFloat(parts[0]);
+    if (parts[parts.length - 1].length === 3) return parseFloat(parts.join(''));
+    return parseFloat(parts.join('.'));
+  };
+
+  if (rangeMatch) {
+    let min = parse(rangeMatch[1]);
+    let max = parse(rangeMatch[2]);
+    if (hasTys) { min *= 1000; max *= 1000; }
+    min = Math.round(min); max = Math.round(max);
+    if (isHourly || (min < 500 && max < 500)) { min = Math.round(min * 168); max = Math.round(max * 168); }
+    if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
+    return { min, max };
+  }
+
+  const singleMatch = cleaned.match(/([\d,]+)/);
+  if (singleMatch) {
+    let val = parse(singleMatch[1]);
+    if (hasTys) val *= 1000;
+    val = Math.round(val);
+    if (isHourly || val < 500) val = Math.round(val * 168);
+    if (isAnnual) val = Math.round(val / 12);
+    const isDo = /\bdo\b/i.test(rawText);
+    const isOd = /\bod\b/i.test(rawText);
+    if (isDo) return { min: null, max: val };
+    if (isOd) return { min: val, max: null };
+    return { min: val, max: val };
+  }
+
+  return { min: null, max: null };
+}
 
 function fetchWithCurl(url) {
   try {
@@ -95,6 +178,7 @@ export async function scrape(config = {}) {
               if (results.some(r => r.jobKey === jobKey)) continue;
 
               const location = job.formattedLocation || job.jobLocationCity || 'Warsaw';
+              const salary = parseSalaryFromJob(job);
 
               const jobEntry = {
                 jobKey,
@@ -104,9 +188,9 @@ export async function scrape(config = {}) {
                 type: location.toLowerCase().includes('zdaln') || location.toLowerCase().includes('remote') ? 'remote' : 'hybrid',
                 experience: 'mid',
                 contractType: 'UoP',
-                salaryMin: null,
-                salaryMax: null,
-                skills: [],
+                salaryMin: salary.min,
+                salaryMax: salary.max,
+                skills: extractSkills(`${title} ${snippet}`),
                 description: snippet,
                 url: `https://pl.indeed.com/viewjob?jk=${jobKey}`,
                 source: 'indeed',
@@ -117,6 +201,7 @@ export async function scrape(config = {}) {
                   }
                   return new Date().toISOString();
                 })(),
+                expiresAt: job.expirationDate || job.deadline || null,
                 scrapedAt: new Date().toISOString()
               };
               if (!aiMatch && isBroadQuery) jobEntry._needsClassification = true;

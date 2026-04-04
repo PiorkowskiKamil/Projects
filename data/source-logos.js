@@ -47,8 +47,20 @@ const SOURCE_LOGOS = {
     <path d="M47 48h16v36c0 5-3 10-9 12-4 1-8 0-11-2l5-8c1 1 3 1 4 0 2-1 3-3 3-5V48z" fill="#888"/>
   </svg>`,
 
+  // BulldogJob — bulldog face silhouette
+  'bulldogjob': `<svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg">
+    <rect x="0" y="0" width="100" height="100" rx="8" fill="#888"/>
+    <text x="50" y="62" font-size="42" font-weight="900" font-family="Arial,Helvetica,sans-serif" fill="#111" text-anchor="middle" letter-spacing="-2">BJ</text>
+  </svg>`,
+
 };
 
 function getSourceLogo(source) {
-  return SOURCE_LOGOS[source] || '';
+  if (SOURCE_LOGOS[source]) return SOURCE_LOGOS[source];
+  // Fallback: first letter in a colored circle
+  const letter = (source || '?').charAt(0).toUpperCase();
+  return `<svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="50" cy="50" r="48" fill="#636366"/>
+    <text x="50" y="66" font-size="50" font-weight="700" font-family="Arial,sans-serif" fill="#1c1c1e" text-anchor="middle">${letter}</text>
+  </svg>`;
 }

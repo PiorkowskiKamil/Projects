@@ -3,6 +3,7 @@ import puppeteer from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 puppeteer.use(StealthPlugin());
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
 
 function mapExperience(levels) {
   if (!levels || levels.length === 0) return 'mid';
@@ -23,16 +24,78 @@ function mapWorkType(modes) {
 
 function parseSalary(salaryText) {
   if (!salaryText) return { min: null, max: null };
-  const cleaned = salaryText.replace(/\s/g, '');
-  const match = cleaned.match(/([\d,]+)[–-]([\d,]+)/);
-  if (!match) return { min: null, max: null };
-  let min = parseInt(match[1].replace(/,/g, ''));
-  let max = parseInt(match[2].replace(/,/g, ''));
-  if (min < 500 && max < 500) {
-    min = Math.round(min * 168);
-    max = Math.round(max * 168);
+
+  // Detect "tys." (Polish abbreviation for thousands) before stripping
+  const hasTys = /tys\.?/i.test(salaryText);
+  const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(salaryText);
+  const isHourly = /\/(h|hr|hour|godz)/i.test(salaryText);
+
+  // Strip whitespace first, then remove unit words (tys., PLN, zł, etc.) and stray dots
+  // but keep digits, commas (decimal/thousands sep), and range separators (–-~)
+  const cleaned = salaryText
+    .replace(/\s/g, '')
+    .replace(/tys\.?/gi, 'tys')   // normalise "tys." → "tys" before word-strip
+    .replace(/[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '') // strip all letters (PLN, zł, tys, h, rok…)
+    .replace(/\./g, '');           // remove stray dots left after word-strip
+
+  function parsePolishNumber(str) {
+    // Polish format uses comma as decimal separator and space as thousands separator.
+    // Spaces are already stripped, so remaining commas are decimal separators.
+    // Exception: "12,000" pattern (3 digits after comma) is ambiguous —
+    // in salary context, treat as thousands separator (12000 PLN, not 12.000 PLN).
+    const parts = str.split(',');
+    if (parts.length === 1) return parseFloat(parts[0]);
+    // 3 digits after comma → thousands separator (e.g. "12,000" = 12000)
+    if (parts[parts.length - 1].length === 3 && parts.length <= 3) {
+      return parseFloat(parts.join(''));
+    }
+    // Otherwise comma is decimal separator (e.g. "18,5" = 18.5)
+    return parseFloat(parts.join('.'));
   }
-  return { min, max };
+
+  // --- Range match (two numbers separated by –, -, or ~) ---
+  const rangeMatch = cleaned.match(/([\d,]+)[–\-~]([\d,]+)/);
+  if (rangeMatch) {
+    let min = parsePolishNumber(rangeMatch[1]);
+    let max = parsePolishNumber(rangeMatch[2]);
+
+    // "tys." means the numbers are in thousands (e.g. "12,5 tys." = 12500)
+    if (hasTys) {
+      min = Math.round(min * 1000);
+      max = Math.round(max * 1000);
+    } else {
+      min = Math.round(min);
+      max = Math.round(max);
+    }
+
+    // Hourly rates (explicit /h flag or both values < 500) → convert to monthly (* 168h)
+    if (isHourly || (min < 500 && max < 500)) {
+      min = Math.round(min * 168);
+      max = Math.round(max * 168);
+    }
+    if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
+    return { min, max };
+  }
+
+  // --- Single-value match: "do 20 000 PLN" (max only) or "od 15 000 PLN" (min only) ---
+  const singleMatch = cleaned.match(/([\d,]+)/);
+  if (singleMatch) {
+    let val = parsePolishNumber(singleMatch[1]);
+    if (hasTys) val *= 1000;
+    val = Math.round(val);
+    if (isHourly || val < 500) val = Math.round(val * 168);
+    if (isAnnual) val = Math.round(val / 12);
+
+    // "do" = "up to" in Polish → it's the max; "od" = "from" → it's the min
+    const isDo = /\bdo\b/i.test(salaryText);
+    const isOd = /\bod\b/i.test(salaryText);
+    if (isDo) return { min: null, max: val };
+    if (isOd) return { min: val, max: null };
+    // Bare single number (no direction keyword) — set both to same value
+    return { min: val, max: val };
+  }
+
+  return { min: null, max: null };
 }
 
 async function fetchWithPuppeteer(page, url) {
@@ -193,9 +256,20 @@ export async function scrape(config = {}) {
               if (!aiMatch && !isBroadQuery) continue;
               if (results.some(r => r.groupId === offer.groupId)) continue;
 
-              const salary = parseSalary(offer.salaryDisplayText);
+              // Top-level salaryDisplayText is the canonical field, but Pracuj
+              // sometimes only populates salary on individual sub-offers.
+              // Walk offer.offers[] to find the first populated salary string.
+              const salaryText = offer.salaryDisplayText
+                || offer.offers?.find(o => o.salaryDisplayText)?.salaryDisplayText
+                || offer.offers?.find(o => o.salary)?.salary
+                || '';
+              const salary = parseSalary(salaryText);
               const offerUrl = offer.offers?.[0]?.offerAbsoluteUri || '';
               const workplace = offer.offers?.[0]?.displayWorkplace || 'Warsaw';
+
+              // Combine all available text for skill extraction
+              const techTags = (offer.technologies || offer.expectedTechnologies || []).join(' ');
+              const skillText = `${title} ${desc} ${techTags}`;
 
               const jobEntry = {
                 groupId: offer.groupId,
@@ -207,11 +281,12 @@ export async function scrape(config = {}) {
                 contractType: (offer.typesOfContract || []).some(t => t.toLowerCase().includes('b2b')) ? 'B2B' : 'UoP',
                 salaryMin: salary.min,
                 salaryMax: salary.max,
-                skills: [],
+                skills: extractSkills(skillText),
                 description: desc.slice(0, 500),
                 url: offerUrl || 'https://www.pracuj.pl',
                 source: 'pracuj.pl',
                 postedDate: offer.lastPublicated || new Date().toISOString(),
+                expiresAt: offer.expirationDate || offer.offerValidUntil || offer.offers?.[0]?.offerValidUntil || null,
                 scrapedAt: new Date().toISOString()
               };
               // Broad query hit that didn't match keywords → flag for LLM classification
@@ -257,3 +332,6 @@ export async function scrape(config = {}) {
   console.log(`[pracuj.pl] Found ${unique.length} AI jobs`);
   return unique;
 }
+
+// ── Exports for testing ──────────────────────────────────────
+export { parseSalary };

@@ -105,6 +105,7 @@ export async function scrape(config = {}) {
           url: `https://justjoin.it/offers/${offer.slug || offer.id}`,
           source: 'justjoin.it',
           postedDate: offer.publishedAt || offer.published_at || new Date().toISOString(),
+          expiresAt: offer.expiresAt || offer.validTo || null,
           scrapedAt: new Date().toISOString()
         };
         if (!aiMatch && isBroadPass) jobEntry._needsClassification = true;
@@ -185,6 +186,7 @@ async function scrapeFallback() {
         url: `https://justjoin.it/offers/${offer.id}`,
         source: 'justjoin.it',
         postedDate: offer.published_at || new Date().toISOString(),
+        expiresAt: offer.expires_at || offer.valid_to || null,
         scrapedAt: new Date().toISOString()
       });
     }

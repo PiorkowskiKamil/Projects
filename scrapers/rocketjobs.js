@@ -2,6 +2,7 @@
 // Note: Unlike JustJoin, the RocketJobs API ignores slug/search params —
 // we must fetch all Warsaw jobs and filter client-side with isAIJob().
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
 
 const API_URL = 'https://api.rocketjobs.pl/v2/user-panel/offers';
 
@@ -52,7 +53,7 @@ export async function scrape(config = {}) {
 
       for (const offer of offers) {
         const title = offer.title || '';
-        const skills = [
+        const apiSkills = [
           ...(offer.requiredSkills || []).map(s =>
             typeof s === 'string' ? { name: s, level: null } : { name: s.name, level: s.level || null }
           ),
@@ -60,8 +61,16 @@ export async function scrape(config = {}) {
             typeof s === 'string' ? { name: s, level: 'nice to have' } : { name: s.name, level: 'nice to have' }
           )
         ];
+        // Supplement with description-based extraction if API skills are sparse
+        const descText = offer.body || offer.description || '';
+        const descSkills = extractSkills(descText);
+        const apiNames = new Set(apiSkills.map(s => s.name.toLowerCase()));
+        const skills = [
+          ...apiSkills,
+          ...descSkills.filter(s => !apiNames.has(s.name.toLowerCase()))
+        ];
 
-        if (!isAIJob(title, skills)) continue;
+        if (!isAIJob(title, skills, descText)) continue;
 
         const emp = offer.employmentTypes?.[0];
         const salary = emp?.fromPln || emp?.from || null;
@@ -78,10 +87,11 @@ export async function scrape(config = {}) {
           salaryMin: salary,
           salaryMax: salaryMax,
           skills,
-          description: title,
+          description: descText,
           url: `https://rocketjobs.pl/oferta-pracy/${offer.slug}`,
           source: 'rocketjobs',
           postedDate: offer.publishedAt || new Date().toISOString(),
+          expiresAt: offer.expiresAt || offer.validTo || null,
           scrapedAt: new Date().toISOString()
         });
       }
