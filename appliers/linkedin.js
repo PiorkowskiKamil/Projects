@@ -52,46 +52,136 @@ export class LinkedInApplier extends BaseApplier {
   }
 
   async fillApplication(page, queueItem) {
-    // Find and click Easy Apply button
-    const easyApplyBtn = await page.evaluate(() => {
+    // Wait for LinkedIn SPA to render the apply button (up to 10s)
+    try {
+      await page.waitForFunction(() => {
+        const btns = Array.from(document.querySelectorAll('button'));
+        const links = Array.from(document.querySelectorAll('a'));
+        return btns.some(b => {
+          const t = (b.textContent || '').toLowerCase();
+          const l = (b.getAttribute('aria-label') || '').toLowerCase();
+          return t.includes('apply') || l.includes('apply');
+        }) || links.some(a => {
+          const t = (a.textContent || '').toLowerCase();
+          return t.includes('apply');
+        });
+      }, { timeout: 10000 });
+    } catch {
+      console.warn(`[linkedin] No apply button appeared within 10s`);
+    }
+
+    // Detect which apply flow this job uses
+    const applyInfo = await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll('button'));
-      const easyApply = buttons.find(b => {
+      const links = Array.from(document.querySelectorAll('a'));
+
+      // 1. Easy Apply button
+      const easyApplyBtn = buttons.find(b => {
         const text = (b.textContent || '').trim().toLowerCase();
-        return text.includes('easy apply') || text.includes('simple apply');
-      });
-      if (easyApply) {
-        easyApply.click();
-        return true;
+        const label = (b.getAttribute('aria-label') || '').toLowerCase();
+        return text.includes('easy apply') || text.includes('simple apply') ||
+               text.includes('aplikuj teraz') || label.includes('easy apply');
+      }) || document.querySelector(
+        '.jobs-apply-button--top-card, .jobs-apply-button, [data-control-name="jobdetail_send_application"]'
+      );
+
+      if (easyApplyBtn) {
+        // Confirm it's actually Easy Apply, not a generic apply button
+        const text = (easyApplyBtn.textContent || '').trim().toLowerCase();
+        if (text.includes('easy') || text.includes('simple') || text.includes('aplikuj teraz')) {
+          return { type: 'easy_apply' };
+        }
       }
-      // Also check for specific class patterns
-      const btn = document.querySelector('.jobs-apply-button, [data-control-name="jobdetail_send_application"]');
+
+      // 2. External apply link (redirects to company ATS)
+      // LinkedIn wraps external URLs as /safety/go/?url=... redirects
+      const externalLink = links.find(a => {
+        const href = (a.href || '').toLowerCase();
+        const text = (a.textContent || '').trim();
+        // Only match standalone "Apply" links, not job cards with long text
+        if (text.length > 30) return false;
+        const isApply = text.toLowerCase().includes('apply');
+        if (!isApply) return false;
+        return href.includes('externalapply') || href.includes('external-apply') ||
+               href.includes('/safety/go/') || href.includes('easyapply.jobs') ||
+               (isApply && !href.includes('linkedin.com/jobs'));
+      });
+      if (externalLink) {
+        // Resolve the actual target URL from LinkedIn's /safety/go/ redirect
+        let targetUrl = externalLink.href;
+        try {
+          const u = new URL(targetUrl);
+          const wrapped = u.searchParams.get('url');
+          if (wrapped) targetUrl = wrapped;
+        } catch {}
+        return { type: 'external', url: targetUrl };
+      }
+
+      // 3. External apply button that opens a new tab/redirect
+      const externalBtn = buttons.find(b => {
+        const text = (b.textContent || '').trim().toLowerCase();
+        const label = (b.getAttribute('aria-label') || '').toLowerCase();
+        return (text.includes('apply') || label.includes('apply')) &&
+               !text.includes('easy') && !text.includes('simple');
+      });
+      if (externalBtn) {
+        return { type: 'apply_button' };
+      }
+
+      // 4. Any remaining apply element
+      if (easyApplyBtn) return { type: 'easy_apply' };
+
+      return { type: 'none' };
+    });
+
+    console.log(`[linkedin] Detected apply type: ${applyInfo.type}`);
+
+    if (applyInfo.type === 'external') {
+      await this._handleExternalApply(page, queueItem, applyInfo.url);
+    } else if (applyInfo.type === 'apply_button') {
+      await this._handleApplyButton(page, queueItem);
+    } else if (applyInfo.type === 'easy_apply') {
+      await this._handleEasyApply(page, queueItem);
+    } else {
+      await this.screenshotOnError(page, 'linkedin-no-apply-button');
+      throw new ApplyError('Could not find any Apply button on this job listing', {
+        portal: this.portal, retryable: false
+      });
+    }
+  }
+
+  // ── Easy Apply flow (LinkedIn-hosted multi-step form) ────────
+  async _handleEasyApply(page, queueItem) {
+    // Click the Easy Apply button
+    const clicked = await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const btn = btns.find(b => {
+        const text = (b.textContent || '').trim().toLowerCase();
+        return text.includes('easy apply') || text.includes('simple apply') || text.includes('aplikuj teraz');
+      }) || document.querySelector(
+        '.jobs-apply-button--top-card, .jobs-apply-button, [data-control-name="jobdetail_send_application"]'
+      );
       if (btn) { btn.click(); return true; }
       return false;
     });
-
-    if (!easyApplyBtn) {
-      // Check if this is an external apply
-      const externalLink = await page.evaluate(() => {
-        const btn = document.querySelector('a[href*="externalApply"], a.jobs-apply-button');
-        return btn?.href || null;
-      });
-      if (externalLink) {
-        throw new ApplyError(`External application required: ${externalLink}`, {
-          portal: this.portal, retryable: false, requiresHuman: true, errorType: 'external'
-        });
-      }
-      throw new ApplyError('Could not find Easy Apply button', {
-        portal: this.portal, retryable: false
+    if (!clicked) {
+      throw new ApplyError('Easy Apply button found but could not click', {
+        portal: this.portal, retryable: true
       });
     }
 
     console.log('[linkedin] Easy Apply modal opened');
     await this.humanDelay(1500, 2500);
 
-    // Process multi-step form
+    // Process multi-step form — 30s total timeout
     let maxSteps = 8;
+    const deadline = Date.now() + 30000;
     while (maxSteps-- > 0) {
-      // Check for submit button (final step)
+      if (Date.now() > deadline) {
+        console.warn('[linkedin] Multi-step form timeout reached');
+        break;
+      }
+
       const isLastStep = await page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll('button'));
         return btns.some(b => {
@@ -100,16 +190,13 @@ export class LinkedInApplier extends BaseApplier {
                  text.includes('wyślij aplikację');
         });
       });
-
       if (isLastStep) {
         console.log('[linkedin] Reached submit step');
         break;
       }
 
-      // Handle current step — fill any visible form fields
       await this.fillCurrentStep(page, queueItem);
 
-      // Click Next/Continue/Review
       const advanced = await page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll('button'));
         const nextBtn = btns.find(b => {
@@ -117,20 +204,83 @@ export class LinkedInApplier extends BaseApplier {
           return text.includes('next') || text.includes('continue') ||
                  text.includes('review') || text.includes('dalej');
         });
-        if (nextBtn && !nextBtn.disabled) {
-          nextBtn.click();
-          return true;
-        }
+        if (nextBtn && !nextBtn.disabled) { nextBtn.click(); return true; }
         return false;
       });
-
       if (!advanced) {
         console.log('[linkedin] No Next button found — may be single step');
         break;
       }
-
       await this.humanDelay(1000, 2000);
     }
+  }
+
+  // ── External Apply flow (redirect to company ATS) ────────────
+  async _handleExternalApply(page, queueItem, externalUrl) {
+    console.log(`[linkedin] External apply — navigating to ${externalUrl}`);
+
+    // Pre-fetch the external page via Firecrawl to map form fields
+    const prefetch = await this.prefetchWithFirecrawl(externalUrl);
+    if (prefetch.success) {
+      queueItem._prefetchedFormFields = prefetch.formFields;
+      console.log(`[linkedin] Firecrawl pre-fetch: ${prefetch.formFields.length} form fields found`);
+    }
+
+    await page.goto(externalUrl, { waitUntil: 'networkidle2', timeout: 25000 });
+    await this.humanDelay(2000, 3000);
+    await this.dismissCookies(page);
+
+    // Use the base class AI-driven external form filler
+    await this.fillExternalForm(page, queueItem);
+    this._externalApplyUsed = true;
+  }
+
+  // ── Regular Apply button (clicks through to external or LinkedIn-hosted form) ──
+  async _handleApplyButton(page, queueItem) {
+    // Click the Apply button — may open new tab or redirect
+    const preClickUrl = page.url();
+
+    // Intercept new tab opens — capture the target URL instead
+    let popupUrl = null;
+    const popupHandler = target => { popupUrl = target.url(); };
+    page.browser().on('targetcreated', popupHandler);
+
+    await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const btn = btns.find(b => {
+        const text = (b.textContent || '').trim().toLowerCase();
+        const label = (b.getAttribute('aria-label') || '').toLowerCase();
+        return (text.includes('apply') || label.includes('apply')) &&
+               !text.includes('easy') && !text.includes('save');
+      });
+      if (btn) btn.click();
+    });
+
+    await this.humanDelay(3000, 5000);
+    page.browser().off('targetcreated', popupHandler);
+
+    // Determine where we ended up
+    const currentUrl = page.url();
+    const targetUrl = popupUrl || (currentUrl !== preClickUrl ? currentUrl : null);
+
+    if (targetUrl && this.isExternalRedirect(targetUrl, 'linkedin.com')) {
+      // Redirected to external ATS
+      console.log(`[linkedin] Apply button redirected to external: ${targetUrl}`);
+      await this._handleExternalApply(page, queueItem, targetUrl);
+      return;
+    }
+
+    if (popupUrl) {
+      // New tab opened — navigate current page there (can't easily switch tabs)
+      console.log(`[linkedin] Apply opened new tab: ${popupUrl}`);
+      await this._handleExternalApply(page, queueItem, popupUrl);
+      return;
+    }
+
+    // Still on LinkedIn — might be a LinkedIn-hosted form that isn't Easy Apply
+    console.log('[linkedin] Apply button stayed on LinkedIn — attempting form fill');
+    await this.fillExternalForm(page, queueItem);
+    this._externalApplyUsed = true;
   }
 
   async fillCurrentStep(page, queueItem) {
@@ -273,7 +423,32 @@ export class LinkedInApplier extends BaseApplier {
   }
 
   async submitApplication(page) {
-    console.log('[linkedin] Submitting application...');
+    // External forms handle their own submission via fillExternalForm
+    if (this._externalApplyUsed) {
+      console.log('[linkedin] External form — looking for submit button');
+      await this.humanDelay(500, 1000);
+      const submitted = await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
+        const btn = btns.find(b => {
+          const text = (b.textContent || b.value || '').trim().toLowerCase();
+          return text.includes('submit') || text.includes('apply') || text.includes('send') ||
+                 text.includes('wyślij') || text.includes('aplikuj');
+        });
+        if (btn && !btn.disabled) { btn.click(); return true; }
+        return false;
+      });
+      if (!submitted) {
+        await this.screenshotOnError(page, 'linkedin-external-no-submit');
+        throw new ApplyError('Could not find submit button on external form', {
+          portal: this.portal, retryable: false, requiresHuman: true
+        });
+      }
+      await this.humanDelay(2000, 3000);
+      return;
+    }
+
+    // Easy Apply submit
+    console.log('[linkedin] Submitting Easy Apply...');
     await this.humanDelay(500, 1000);
 
     const submitted = await page.evaluate(() => {
@@ -300,14 +475,20 @@ export class LinkedInApplier extends BaseApplier {
   }
 
   async verifySubmission(page) {
-    // Check for success indicators
     const result = await page.evaluate(() => {
       const text = document.body?.innerText || '';
+      // LinkedIn Easy Apply confirmation
       if (text.includes('Application submitted') || text.includes('Your application was sent') ||
           text.includes('Twoja aplikacja została wysłana')) {
         return 'submitted';
       }
-      // Check for error messages
+      // Generic external form confirmations
+      if (text.includes('Thank you') || text.includes('Dziękujemy') ||
+          text.includes('successfully') || text.includes('received your application') ||
+          text.includes('application has been') || text.includes('We have received')) {
+        return 'submitted';
+      }
+      // Error messages
       const errors = document.querySelectorAll('.artdeco-inline-feedback--error, [role="alert"]');
       for (const err of errors) {
         const msg = err.textContent?.trim();
@@ -317,12 +498,12 @@ export class LinkedInApplier extends BaseApplier {
     });
 
     if (result.startsWith('error:')) {
-      throw new ApplyError(`LinkedIn form error: ${result}`, {
+      throw new ApplyError(`Form error: ${result}`, {
         portal: this.portal, retryable: false
       });
     }
 
-    // Dismiss the post-submit modal
+    // Dismiss LinkedIn post-submit modal if present
     await page.evaluate(() => {
       const dismissBtn = document.querySelector('button[aria-label="Dismiss"], button[data-control-name="done_button"]');
       if (dismissBtn) dismissBtn.click();

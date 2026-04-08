@@ -8,6 +8,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, '..', 'data');
 const QUEUE_PATH = join(DATA_DIR, 'apply-queue.json');
 const LOG_PATH = join(DATA_DIR, 'apply-log.json');
+const RATE_LIMITS_PATH = join(DATA_DIR, 'rate-limits.json');
 
 // ── Queue persistence ─────────────────────────────────────────
 
@@ -137,7 +138,9 @@ export function removeFromQueue(jobId) {
 export function approveItem(jobId) {
   return updateQueueItem(jobId, {
     state: 'approved',
-    approvedAt: new Date().toISOString()
+    approvedAt: new Date().toISOString(),
+    error: null,
+    retryCount: 0
   });
 }
 
@@ -182,24 +185,103 @@ const portalHourlyCounts = {};
 
 function checkPortalHourlyLimit(portal, maxPerHour = 3) {
   const now = Date.now();
-  const key = portal;
-  if (!portalHourlyCounts[key]) portalHourlyCounts[key] = [];
-  // Remove entries older than 1 hour
-  portalHourlyCounts[key] = portalHourlyCounts[key].filter(t => now - t < 3600000);
-  if (portalHourlyCounts[key].length >= maxPerHour) return false;
-  portalHourlyCounts[key].push(now);
+  if (!portalHourlyCounts[portal]) portalHourlyCounts[portal] = [];
+  portalHourlyCounts[portal] = portalHourlyCounts[portal].filter(t => now - t < 3600000);
+  if (portalHourlyCounts[portal].length >= maxPerHour) return false;
+  portalHourlyCounts[portal].push(now);
   return true;
+}
+
+// ── Circuit breaker ───────────────────────────────────────────
+// State per portal:
+//   consecutiveFailures  — resets to 0 on any success
+//   blockedUntil         — epoch ms; if in the future, skip the portal
+//
+// Thresholds:
+//   3 consecutive failures → 5-minute delay before next attempt
+//   5+ consecutive failures → skip portal for 30 minutes
+
+const CIRCUIT_DELAY_3  = 5  * 60 * 1000;  // 5 min
+const CIRCUIT_SKIP_5   = 30 * 60 * 1000;  // 30 min
+
+function loadRateLimits() {
+  try { return JSON.parse(readFileSync(RATE_LIMITS_PATH, 'utf-8')); }
+  catch { return {}; }
+}
+
+function saveRateLimits(state) {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(RATE_LIMITS_PATH, JSON.stringify(state, null, 2));
+  } catch { /* non-fatal */ }
+}
+
+function getPortalCircuit(state, portal) {
+  if (!state[portal]) {
+    state[portal] = { consecutiveFailures: 0, blockedUntil: 0 };
+  }
+  return state[portal];
+}
+
+/**
+ * Check whether the circuit is open (portal blocked).
+ * Returns { allowed: false, blockedUntilMs } when blocked, or { allowed: true } otherwise.
+ */
+export function checkCircuitBreaker(portal) {
+  const state = loadRateLimits();
+  const circuit = getPortalCircuit(state, portal);
+  const now = Date.now();
+  if (circuit.blockedUntil > now) {
+    return { allowed: false, blockedUntilMs: circuit.blockedUntil };
+  }
+  return { allowed: true };
+}
+
+/** Record a successful application — resets the consecutive failure counter. */
+export function recordCircuitSuccess(portal) {
+  const state = loadRateLimits();
+  const circuit = getPortalCircuit(state, portal);
+  circuit.consecutiveFailures = 0;
+  circuit.blockedUntil = 0;
+  saveRateLimits(state);
+}
+
+/**
+ * Record a failed application.
+ * Returns the updated circuit state (so the caller can emit SSE with blockedUntilMs).
+ */
+export function recordCircuitFailure(portal) {
+  const state = loadRateLimits();
+  const circuit = getPortalCircuit(state, portal);
+  circuit.consecutiveFailures += 1;
+  const now = Date.now();
+
+  if (circuit.consecutiveFailures >= 5) {
+    circuit.blockedUntil = now + CIRCUIT_SKIP_5;
+    console.warn(`[circuit-breaker] ${portal}: ${circuit.consecutiveFailures} consecutive failures — skipping for 30 min`);
+  } else if (circuit.consecutiveFailures >= 3) {
+    circuit.blockedUntil = now + CIRCUIT_DELAY_3;
+    console.warn(`[circuit-breaker] ${portal}: ${circuit.consecutiveFailures} consecutive failures — delaying 5 min`);
+  }
+
+  saveRateLimits(state);
+  return { ...circuit };
+}
+
+export function getRateLimitStats() {
+  return loadRateLimits();
 }
 
 // ── Main processing loop ──────────────────────────────────────
 
 let processing = false;
 
-export async function processApprovedJobs(getCredentials, getBrowser) {
+export async function processApprovedJobs(getCredentials, getBrowser, options = {}) {
   if (processing) {
     return { status: 'already_processing' };
   }
 
+  const { dryRun = false } = options;
   processing = true;
   const results = [];
 
@@ -218,8 +300,6 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
       emitSSE({ type: 'daily_cap_reached', dailyCount: getDailyCount(data), cap: data.settings.dailyCap });
       return { status: 'daily_cap_reached' };
     }
-
-    const browser = await getBrowser();
 
     for (const item of approved) {
       // Check daily cap
@@ -240,17 +320,41 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
         continue;
       }
 
+      // Circuit breaker — skip portal if too many consecutive failures
+      const circuit = checkCircuitBreaker(item.portal);
+      if (!circuit.allowed) {
+        const blockedForMs = circuit.blockedUntilMs - Date.now();
+        emitSSE({
+          type: 'circuit_open',
+          portal: item.portal,
+          jobId: item.jobId,
+          blockedUntilMs: circuit.blockedUntilMs,
+          blockedForMs,
+          message: `Portal ${item.portal} circuit open — blocked for ${Math.ceil(blockedForMs / 60000)} min`
+        });
+        continue;
+      }
+
       // Random delay between applications (30-90 seconds)
-      if (results.length > 0) {
+      if (!dryRun && results.length > 0) {
         const delay = 30000 + Math.random() * 60000;
         emitSSE({ type: 'waiting', jobId: item.jobId, delayMs: delay });
         await new Promise(r => setTimeout(r, delay));
       }
 
-      // Get credentials for this portal
-      const creds = getCredentials(item.portal);
-      if (!creds) {
-        const errMsg = `No credentials configured for ${item.portal}`;
+      // Get credentials for this portal (empty object OK — browser profile may have session)
+      const creds = getCredentials(item.portal) || {};
+
+      // Get per-portal browser (persistent profile) and applier
+      const browser = dryRun ? null : await getBrowser(item.portal);
+      const applier = getApplier(item.portal, creds, browser);
+      if (!applier) {
+        const errMsg = `No applier module for portal: ${item.portal}`;
+        if (dryRun) {
+          emitSSE({ type: 'dry_run_item', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, checks: { credentialsFound: true, applierFound: false, cvPdfExists: false, coverLetterExists: false } });
+          results.push({ jobId: item.jobId, status: 'dry_run_fail', error: errMsg, checks: { applierFound: false } });
+          continue;
+        }
         updateQueueItem(item.jobId, { state: 'failed', error: errMsg });
         emitSSE({ type: 'failed', jobId: item.jobId, portal: item.portal, error: errMsg });
         results.push({ jobId: item.jobId, status: 'failed', error: errMsg });
@@ -263,19 +367,15 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
         continue;
       }
 
-      // Get applier for this portal
-      const applier = getApplier(item.portal, creds, browser);
-      if (!applier) {
-        const errMsg = `No applier module for portal: ${item.portal}`;
-        updateQueueItem(item.jobId, { state: 'failed', error: errMsg });
-        emitSSE({ type: 'failed', jobId: item.jobId, portal: item.portal, error: errMsg });
-        results.push({ jobId: item.jobId, status: 'failed', error: errMsg });
-        appendToLog({
-          jobId: item.jobId, portal: item.portal,
-          jobTitle: item.jobTitle, company: item.jobCompany,
-          appliedAt: new Date().toISOString(),
-          result: 'failed', method: 'auto-apply', error: errMsg
-        });
+      if (dryRun) {
+        const checks = {
+          credentialsFound: true,
+          applierFound: true,
+          cvPdfExists: !!item.cvPdfPath,
+          coverLetterExists: !!item.coverLetter
+        };
+        emitSSE({ type: 'dry_run_item', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, jobCompany: item.jobCompany, checks });
+        results.push({ jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, status: 'dry_run_pass', checks });
         continue;
       }
 
@@ -299,6 +399,9 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
         const qData = loadQueue();
         incrementDailyCount(qData);
         saveQueue(qData);
+
+        // Reset circuit breaker consecutive failure count
+        recordCircuitSuccess(item.portal);
 
         emitSSE({
           type: 'success', jobId: item.jobId, portal: item.portal,
@@ -358,6 +461,20 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
           error: err.message, errorType, screenshot, duration
         });
 
+        // Update circuit breaker (skip for config/auth issues that aren't portal faults)
+        const isPortalFault = !['auth', 'duplicate'].includes(errorType);
+        if (isPortalFault) {
+          const updatedCircuit = recordCircuitFailure(item.portal);
+          if (updatedCircuit.blockedUntil > Date.now()) {
+            emitSSE({
+              type: 'circuit_opened',
+              portal: item.portal,
+              consecutiveFailures: updatedCircuit.consecutiveFailures,
+              blockedUntilMs: updatedCircuit.blockedUntil
+            });
+          }
+        }
+
         // If it requires human intervention, pause processing
         if (requiresHuman) {
           emitSSE({
@@ -373,7 +490,7 @@ export async function processApprovedJobs(getCredentials, getBrowser) {
     return { status: 'completed', results };
   } finally {
     processing = false;
-    emitSSE({ type: 'processing_complete', results });
+    emitSSE({ type: dryRun ? 'dry_run_complete' : 'processing_complete', results });
   }
 }
 

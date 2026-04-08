@@ -37,6 +37,33 @@ const PORT = 3000;
 const SCRAPE_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const KEYWORDS_PATH = join(__dirname, 'data', 'search-keywords.json');
 const WEBHOOK_PATH = join(__dirname, 'data', 'webhook-config.json');
+const WEBHOOK_QUEUE_PATH = join(__dirname, 'data', 'webhook-queue.json');
+const DESCRIPTION_CACHE_PATH = join(__dirname, 'data', 'description-cache.json');
+const ANSWER_CACHE_PATH = join(__dirname, 'data', 'answer-cache.json');
+const CV_PROMPT_PATH = join(__dirname, 'CV_Generation.md');
+const CL_PROMPT_PATH = join(__dirname, 'CL_Generation.MD');
+
+// Load the CV generation prompt from file on each call (hot-reload on edit)
+function loadCVGenerationPrompt() {
+  try {
+    const raw = readFileSync(CV_PROMPT_PATH, 'utf-8');
+    return raw.replace(/^#\s+CLAUDE\.md\s*[—–-].*\n/, '').trim();
+  } catch (err) {
+    console.warn('[CV] Could not load CV_Generation.md, using inline fallback:', err.message);
+    return null;
+  }
+}
+
+// Load the CL generation prompt from file on each call (hot-reload on edit)
+function loadCLGenerationPrompt() {
+  try {
+    const raw = readFileSync(CL_PROMPT_PATH, 'utf-8');
+    return raw.replace(/^#\s+CLAUDE\.md\s*[—–-].*\n/, '').trim();
+  } catch (err) {
+    console.warn('[CL] Could not load CL_Generation.MD, using inline fallback:', err.message);
+    return null;
+  }
+}
 
 function loadWebhookConfig() {
   try { return JSON.parse(readFileSync(WEBHOOK_PATH, 'utf-8')); }
@@ -44,6 +71,134 @@ function loadWebhookConfig() {
 }
 function saveWebhookConfig(config) {
   try { writeFileSync(WEBHOOK_PATH, JSON.stringify(config, null, 2)); } catch {}
+}
+
+// ── Webhook retry queue ───────────────────────────────────────
+function loadWebhookQueue() {
+  try { return JSON.parse(readFileSync(WEBHOOK_QUEUE_PATH, 'utf-8')); }
+  catch { return []; }
+}
+function saveWebhookQueue(queue) {
+  try { writeFileSync(WEBHOOK_QUEUE_PATH, JSON.stringify(queue, null, 2)); } catch {}
+}
+
+async function sendDiscordWebhook(webhookUrl, payload) {
+  const response = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(`Discord returned ${response.status}: ${text.slice(0, 200)}`);
+  }
+}
+
+async function processWebhookQueue() {
+  const queue = loadWebhookQueue();
+  if (!queue.length) return;
+
+  const now = Date.now();
+  const remaining = [];
+
+  for (const item of queue) {
+    if (item.nextAttemptAt && now < item.nextAttemptAt) {
+      remaining.push(item);
+      continue;
+    }
+
+    try {
+      await sendDiscordWebhook(item.webhookUrl, item.payload);
+      console.log(`[webhook-queue] Delivered queued message (id=${item.id}, attempt=${item.attempts})`);
+      // Successfully sent — do not re-add
+    } catch (err) {
+      item.attempts = (item.attempts || 0) + 1;
+      if (item.attempts >= 5) {
+        console.error(`[webhook-queue] Dropped message after 5 failed attempts (id=${item.id}): ${err.message}`);
+      } else {
+        const backoffMs = Math.pow(2, item.attempts) * 1000; // 2s, 4s, 8s, 16s
+        item.nextAttemptAt = now + backoffMs;
+        item.lastError = err.message;
+        console.warn(`[webhook-queue] Retry ${item.attempts}/5 in ${backoffMs / 1000}s (id=${item.id}): ${err.message}`);
+        remaining.push(item);
+      }
+    }
+  }
+
+  saveWebhookQueue(remaining);
+}
+
+function enqueueWebhook(webhookUrl, payload) {
+  const queue = loadWebhookQueue();
+  queue.push({
+    id: crypto.randomBytes(4).toString('hex'),
+    webhookUrl,
+    payload,
+    attempts: 0,
+    nextAttemptAt: 0,
+    enqueuedAt: new Date().toISOString()
+  });
+  saveWebhookQueue(queue);
+}
+
+// ── Description cache ─────────────────────────────────────────
+const DESCRIPTION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const DESCRIPTION_CACHE_MAX = 1000;
+
+function loadDescriptionCache() {
+  try { return JSON.parse(readFileSync(DESCRIPTION_CACHE_PATH, 'utf-8')); }
+  catch { return {}; }
+}
+function saveDescriptionCache(cache) {
+  try { writeFileSync(DESCRIPTION_CACHE_PATH, JSON.stringify(cache, null, 2)); } catch {}
+}
+function pruneDescriptionCache(cache) {
+  const entries = Object.entries(cache);
+  if (entries.length <= DESCRIPTION_CACHE_MAX) return cache;
+  // Sort by cachedAt ascending, remove oldest to get back to max
+  entries.sort((a, b) => (a[1].cachedAt || 0) - (b[1].cachedAt || 0));
+  const pruned = {};
+  for (const [k, v] of entries.slice(entries.length - DESCRIPTION_CACHE_MAX)) {
+    pruned[k] = v;
+  }
+  return pruned;
+}
+
+// ── Answer cache ──────────────────────────────────────────────
+const ANSWER_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+let answerCache = null;
+
+function loadAnswerCache() {
+  try {
+    const parsed = JSON.parse(readFileSync(ANSWER_CACHE_PATH, 'utf-8'));
+    return parsed && typeof parsed.entries === 'object' ? parsed : { entries: {} };
+  } catch {
+    return { entries: {} };
+  }
+}
+
+function saveAnswerCache(cache) {
+  try { writeFileSync(ANSWER_CACHE_PATH, JSON.stringify(cache, null, 2)); } catch {}
+}
+
+function hashQuestion(questionText, questionType, options) {
+  const raw = JSON.stringify({ q: questionText, t: questionType, o: options || [] });
+  return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+function lookupAnswerCache(hash) {
+  if (!answerCache) answerCache = loadAnswerCache();
+  const entry = answerCache.entries[hash];
+  if (!entry) return null;
+  if (Date.now() - new Date(entry.createdAt).getTime() > ANSWER_CACHE_TTL_MS) return null;
+  return entry;
+}
+
+function storeAnswerCache(hash, answer, confidence, questionType) {
+  if (!answerCache) answerCache = loadAnswerCache();
+  answerCache.entries[hash] = { answer, confidence, questionType, createdAt: new Date().toISOString() };
+  saveAnswerCache(answerCache);
 }
 
 function loadSearchKeywords() {
@@ -244,6 +399,56 @@ app.get('/api/jobs', (req, res) => {
   }
 });
 
+// ── API: Update a single job field ────────────────────────────
+app.patch('/api/jobs/:jobId', generalLimiter, (req, res) => {
+  const dataPath = join(__dirname, 'data', 'jobs.json');
+  if (!existsSync(dataPath)) return res.status(404).json({ error: 'No job data', code: 'NOT_FOUND' });
+
+  try {
+    const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
+    const jobs = data.jobs || [];
+    const idx = jobs.findIndex(j => j.id === req.params.jobId);
+    if (idx === -1) return res.status(404).json({ error: 'Job not found', code: 'NOT_FOUND' });
+
+    const ALLOWED = new Set(['status', 'expireReason', 'notes']);
+    const updates = {};
+    for (const [k, v] of Object.entries(req.body)) {
+      if (ALLOWED.has(k)) updates[k] = v;
+    }
+    Object.assign(jobs[idx], updates);
+    writeFileSync(dataPath, JSON.stringify(data, null, 2));
+    res.json({ updated: true, job: jobs[idx] });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update job', code: 'INTERNAL_ERROR' });
+  }
+});
+
+// ── API: Expiry alerts for saved/interested jobs ───────────────
+app.get('/api/jobs/expiry-alerts', (req, res) => {
+  const dataPath = join(__dirname, 'data', 'jobs.json');
+  if (!existsSync(dataPath)) return res.json({ alerts: [] });
+
+  try {
+    const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
+    const jobs = data.jobs || [];
+    const USER_TRACKED = new Set(['interested', 'applied', 'interview']);
+    const alerts = jobs
+      .filter(j => USER_TRACKED.has(j.status) && j.expireReason)
+      .map(j => ({
+        id: j.id,
+        title: j.title,
+        company: j.company,
+        status: j.status,
+        expireReason: j.expireReason,
+        expiredAt: j.expiredAt,
+        url: j.url
+      }));
+    res.json({ alerts });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to read job data', code: 'INTERNAL_ERROR' });
+  }
+});
+
 // ── API: Trigger manual scrape ─────────────────────────────────
 let scrapeInProgress = false;
 
@@ -264,6 +469,7 @@ app.post('/api/scrape', scrapeLimiter, async (req, res) => {
 
   try {
     const result = await runScrape(null, { customQuery, searchKeywords });
+    stampExpireReasonsAndDetectReposts();
     res.json({ status: 'completed', ...result });
   } catch (err) {
     res.status(500).json({ status: 'failed', error: err.message, code: 'SCRAPE_ERROR' });
@@ -304,36 +510,36 @@ app.put('/api/webhook-config', generalLimiter, (req, res) => {
   res.json({ saved: true });
 });
 
-// Discord alert proxy — sends job matches to Discord webhook
+// Discord alert proxy — sends job matches to Discord webhook (with retry queue)
 app.post('/api/discord-alert', generalLimiter, async (req, res) => {
   const { jobs: alertJobs } = req.body;
   const config = loadWebhookConfig();
   if (!config.discordWebhook) return res.status(400).json({ error: 'No Discord webhook configured', code: 'VALIDATION_ERROR' });
   if (!alertJobs?.length) return res.json({ sent: 0 });
 
+  const embeds = alertJobs.slice(0, 10).map(j => ({
+    title: j.title,
+    description: `**${j.company}** — ${j.matchScore}% match`,
+    url: j.url,
+    color: j.matchScore >= 90 ? 0x2ecc71 : j.matchScore >= 80 ? 0x3498db : 0x95a5a6,
+    fields: [
+      ...(j.salaryMin ? [{ name: 'Salary', value: `${(j.salaryMin/1000).toFixed(0)}k-${(j.salaryMax/1000).toFixed(0)}k PLN`, inline: true }] : []),
+      { name: 'Type', value: j.type, inline: true },
+      { name: 'Source', value: j.source, inline: true }
+    ],
+    timestamp: new Date().toISOString()
+  }));
+
+  const payload = { username: 'AI Job Hunter', embeds };
+
   try {
-    const embeds = alertJobs.slice(0, 10).map(j => ({
-      title: j.title,
-      description: `**${j.company}** — ${j.matchScore}% match`,
-      url: j.url,
-      color: j.matchScore >= 90 ? 0x2ecc71 : j.matchScore >= 80 ? 0x3498db : 0x95a5a6,
-      fields: [
-        ...(j.salaryMin ? [{ name: 'Salary', value: `${(j.salaryMin/1000).toFixed(0)}k-${(j.salaryMax/1000).toFixed(0)}k PLN`, inline: true }] : []),
-        { name: 'Type', value: j.type, inline: true },
-        { name: 'Source', value: j.source, inline: true }
-      ],
-      timestamp: new Date().toISOString()
-    }));
-
-    await fetch(config.discordWebhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'AI Job Hunter', embeds })
-    });
-
+    await sendDiscordWebhook(config.discordWebhook, payload);
     res.json({ sent: embeds.length });
   } catch (err) {
-    res.status(500).json({ error: 'Discord webhook failed: ' + err.message, code: 'WEBHOOK_ERROR' });
+    // Fire-and-forget failed — enqueue for retry
+    enqueueWebhook(config.discordWebhook, payload);
+    console.warn(`[webhook] Initial send failed, enqueued for retry: ${err.message}`);
+    res.json({ sent: 0, queued: true, error: err.message });
   }
 });
 
@@ -458,11 +664,20 @@ function parseSalaryText(salaryText) {
 
 // ── API: Fetch full job description on demand ─────────────────
 app.get('/api/job-description', async (req, res) => {
-  const { url } = req.query;
+  const { url, fresh } = req.query;
   if (!url) return res.status(400).json({ error: 'Missing url param' });
+
+  // Cache check (skip with ?fresh=true)
+  if (fresh !== 'true') {
+    const cache = loadDescriptionCache();
+    const entry = cache[url];
+    if (entry && (Date.now() - entry.cachedAt) < DESCRIPTION_CACHE_TTL_MS) {
+      return res.json({ ...entry.data, cached: true });
+    }
+  }
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
-  try {
+  async function fetchDescriptionData() {
     // JustJoin.it: SSR page has rich HTML description
     if (url.includes('justjoin.it/offers/')) {
       const slug = url.split('/offers/')[1];
@@ -499,11 +714,11 @@ app.get('/api/job-description', async (req, res) => {
         if (candidates.length) {
           const resp = { description: $(candidates[0]).html(), source: 'ssr' };
           if (jjSalary) resp.salary = jjSalary;
-          return res.json(resp);
+          return resp;
         }
         // Description not found but we may still have salary
         if (jjSalary) {
-          return res.json({ description: '', source: 'ssr', salary: jjSalary });
+          return { description: '', source: 'ssr', salary: jjSalary };
         }
       }
     }
@@ -561,12 +776,12 @@ app.get('/api/job-description', async (req, res) => {
                 if (desc.length > 100) {
                   const resp = { description: desc, source: 'next-data' };
                   if (pracujSalary) resp.salary = pracujSalary;
-                  return res.json(resp);
+                  return resp;
                 }
               }
               // No sections but maybe salary
               if (pracujSalary) {
-                return res.json({ description: '', source: 'next-data', salary: pracujSalary });
+                return { description: '', source: 'next-data', salary: pracujSalary };
               }
             }
           } catch { /* ignore parse errors */ }
@@ -582,7 +797,7 @@ app.get('/api/job-description', async (req, res) => {
       redirect: 'follow'
     });
     if (!htmlRes.ok) {
-      return res.json({ description: '', source: 'none' });
+      return { description: '', source: 'none' };
     }
     const html = await htmlRes.text();
     const $ = cheerio.load(html);
@@ -606,7 +821,7 @@ app.get('/api/job-description', async (req, res) => {
     if (ldDescription) {
       const resp = { description: ldDescription, source: 'ld+json' };
       if (ldSalary) resp.salary = ldSalary;
-      return res.json(resp);
+      return resp;
     }
 
     // Strategy 2: Common job description selectors
@@ -618,11 +833,23 @@ app.get('/api/job-description', async (req, res) => {
     for (const sel of selectors) {
       const el = $(sel).first();
       if (el.length && el.html().length > 100) {
-        return res.json({ description: el.html(), source: 'selector' });
+        return { description: el.html(), source: 'selector' };
       }
     }
 
-    return res.json({ description: '', source: 'none' });
+    return { description: '', source: 'none' };
+  }
+
+  try {
+    const data = await fetchDescriptionData();
+    // Cache successful fetches (skip empty/none results to avoid caching failures)
+    if (data.description || data.salary) {
+      let cache = loadDescriptionCache();
+      cache[url] = { data, cachedAt: Date.now() };
+      cache = pruneDescriptionCache(cache);
+      saveDescriptionCache(cache);
+    }
+    res.json(data);
   } catch (err) {
     console.error('[api] Job description fetch error:', err.message);
     res.status(500).json({ error: err.message });
@@ -667,23 +894,260 @@ function buildProfileContext(profile) {
   ].filter(Boolean).join('\n');
 }
 
+// ── CV generation prompt builder ────────────────────────────
+function buildCVSystemPrompt(language = 'en') {
+  const isPL = language === 'pl';
+  const formatOverride = isPL
+    ? `\n<format_override>\nWAŻNE — Wymagania formatowania wyjścia:\n- Sekcja A (CV): użyj czystego tekstu, NIE markdown. WIELKIE LITERY dla nagłówków sekcji (np. PODSUMOWANIE ZAWODOWE, DOŚWIADCZENIE). Myślniki (-) dla punktów. Brak pogrubień, kursywy, ani nagłówków markdown.\n- Pisz WYŁĄCZNIE po polsku.\n</format_override>`
+    : `\n<format_override>\nIMPORTANT — Output formatting requirements:\n- Section A (CV): use plain text, NOT markdown. Use ALL CAPS for section headers (e.g., PROFESSIONAL SUMMARY, WORK EXPERIENCE). Use dashes (-) for bullet points. No bold, italic, or markdown headers.\n- Keep to 1-2 pages of text.\n</format_override>`;
+
+  const prompt = loadCVGenerationPrompt();
+  if (prompt) {
+    return prompt + formatOverride;
+  }
+
+  // Inline fallback if file not found
+  return (isPL
+    ? 'Jesteś profesjonalnym autorem CV specjalizującym się w branży IT i AI na warszawskim rynku pracy. Pisz WYŁĄCZNIE po polsku.'
+    : 'You are a professional CV writer specialising in tech and AI industry CVs for the Warsaw job market.')
+    + '\n\nRules:\n- Plain text only — no markdown\n- CAPS for section headers\n- Dashes for bullet points\n- Max 1-2 pages\n- Emphasize matching skills first\n- Quantify achievements where possible\n- Do not fabricate experience\n\n' + EXPERIENCE_TRANSFORMATION_PROMPT;
+}
+
+// ── CV correction system prompt (used for iter 2+ in refine loop) ────
+const CV_CORRECTION_PROMPT = `You are a precise CV editor. You will receive a previous CV and a list of specific fixes. Your job is to apply ONLY those fixes and output the corrected CV.
+
+Rules:
+- Copy the previous CV exactly, changing ONLY the lines/sections mentioned in the fixes
+- Do not rewrite sections that were not flagged
+- Do not add new content that was not requested
+- Do not remove content that was not flagged for removal
+- Preserve the exact structure, ordering, and formatting of the original
+- If a fix says to add a keyword, find the most natural place to insert it without rewriting the whole bullet
+- If a fix says to rewrite a claim, replace only that specific phrase
+
+Output format: Return the corrected CV in the same format as the original (## A. Role-targeted CV, ## B. Tailoring notes, ## C. Filename suggestion). The tailoring notes should list what was changed.
+
+CRITICAL: Your output must be the previous CV with surgical edits applied. If you regenerate from scratch, you will introduce new errors. Change as little as possible.`;
+
+// Parse structured CV output into sections A (CV text), B (tailoring notes), C (filename)
+function parseCVOutput(text) {
+  const sectionA = text.match(/##\s*A\.?\s*Role-targeted CV\s*\n([\s\S]*?)(?=##\s*B\.?\s*Tailoring notes|$)/i);
+  const sectionB = text.match(/##\s*B\.?\s*Tailoring notes\s*\n([\s\S]*?)(?=##\s*C\.?\s*Filename suggestion|$)/i);
+  const sectionC = text.match(/##\s*C\.?\s*Filename suggestion\s*\n([\s\S]*?)$/i);
+
+  const cvText = (sectionA ? sectionA[1] : text).trim();
+  const tailoringNotes = sectionB ? sectionB[1].trim() : null;
+  const filenameSuggestion = sectionC ? sectionC[1].trim().replace(/[`\n]/g, '') : null;
+
+  return { cvText, tailoringNotes, filenameSuggestion };
+}
+
 // ── Experience transformation prompt ─────────────────────────
-const EXPERIENCE_TRANSFORMATION_PROMPT = `IMPORTANT — Experience transformation rules:
-When the candidate has limited formal work experience but an extensive project portfolio:
-- Present projects as the PRIMARY experience section, not a secondary appendix
-- Frame each project with impact language: "Designed and developed...", "Architected...", "Implemented..."
-- Map IT support skills to AI-relevant transferable skills:
-  * Troubleshooting → systematic debugging and problem decomposition
-  * User communication → stakeholder communication and requirements gathering
-  * System administration → infrastructure and deployment awareness
-  * Ticket management → workflow optimisation and process improvement
-- Emphasise the VOLUME of work (e.g. 31 projects in <6 months = exceptional learning velocity)
-- Lead with technical skills and projects, not employment history
-- Position self-taught learning as a strength: "Self-directed learner who built X production-quality projects..."
-- For bilingual candidates: highlight this prominently — it's a key differentiator in Warsaw
-- Don't apologise for career changes — frame IT support → AI as an evolution
-- Connect helpdesk skills to AI work: understanding user needs, systematic problem-solving, technical communication
-- Show passion through the sheer volume and variety of independent work`;
+const EXPERIENCE_TRANSFORMATION_PROMPT = `CRITICAL — Section ordering for career changers:
+If the candidate's EMPLOYMENT is IT support/helpdesk/QA but their PROJECTS show software engineering or AI work:
+1. Put SELECTED PROJECTS section BEFORE PROFESSIONAL EXPERIENCE — projects are the real evidence
+2. Keep employment section SHORT — max 2 bullets per role, focus on transferable outcomes not duties
+3. DO NOT let employment bullets sound like the main selling point — they're context, not the pitch
+
+Project emphasis:
+- Each project needs a concrete scale indicator: "7 job boards", "46 properties", "1000+ listings"
+- Frame projects as SHIPPED products, not homework: "Built and deployed" not "Created a project"
+- Show the full stack: "backend API + frontend dashboard + AI pipeline" not just "built an app"
+
+Employment reframing:
+- Convert IT support duties into OUTCOMES: "Resolved 200+ tickets/month" not "Managed tickets"
+- Connect helpdesk to engineering: debugging → systematic problem decomposition, user communication → requirements gathering
+- If no metrics exist, use team-level impact: "Adopted by team", "Reduced repeat incidents"
+
+Bilingual candidates: mention English + Polish prominently — major differentiator in Warsaw market.`;
+
+// ── CV rater prompt ──────────────────────────────────────────
+const CV_RATER_PROMPT = `You are a blunt, high-standard CV writing evaluator. You assess how well the CV was CRAFTED from the available candidate materials — NOT whether the candidate is qualified for the role. If the candidate lacks experience in an area, that is NOT a writing failure. Only penalize if the CV failed to optimize what IS available.
+
+You detect: generic wording, inflated claims, weak evidence, poor structure, unclear fit signaling, bad seniority calibration, missed ATS keywords, and rule violations.
+
+Focus on: Did the writer pull the best evidence forward? Is the writing concise and outcome-oriented? Are claims calibrated honestly? Are JD keywords covered? Does the CV follow structural rules?
+
+Category definitions:
+- relevanceOptimization: Did the CV pull the most relevant experience forward and position it well? Is the best stuff front and center given available materials?
+- contentQuality: Is writing evidence-led, concise, outcome-oriented? No fluff, no duty descriptions, no generic wording? Does Summary Line 1 contain a unique, specific detail?
+- calibration: Are claims honest? No inflation, no forbidden inferences? Headline matches actual evidence? Watch for "production-grade", "agentic", "senior" without evidence.
+- atsCoverage: Are top JD keywords placed naturally across headline/summary/skills/bullets? Check action-oriented terms like "code review", "design review", "best practices" — not just tech stack.
+- ruleCompliance: Max 2 bullets per role (count them), each bullet max 15 words (count them), 2-line summary, projects before experience for career changers, 1 page.
+
+Scoring guide:
+- 1-2: Fundamentally broken — missing sections, fabricated content, or completely wrong positioning
+- 3-4: Major issues — multiple inflations, critical ATS misses, or duty-description bullets throughout
+- 5-6: Functional but weak — some good elements mixed with generic wording or calibration issues
+- 7: Good — well-targeted, mostly clean, minor issues only
+- 8: Excellent — tight, evidence-led, strong ATS coverage, honest calibration
+- 9-10: Near-perfect — every word earns its place, recruiter would immediately shortlist
+A CV that follows structural rules, has honest calibration, and reasonably targets the role should score at least 6. Do not score below 3 unless the CV is fundamentally broken.
+
+Output ONLY valid JSON — no prose, no markdown wrapper, no explanation. Use this exact schema:
+{
+  "overall": <number 0-10>,
+  "scores": {
+    "relevanceOptimization": <number 0-10>,
+    "contentQuality": <number 0-10>,
+    "calibration": <number 0-10>,
+    "atsCoverage": <number 0-10>,
+    "ruleCompliance": <number 0-10>
+  },
+  "rule_violations": [
+    {"rule": "<rule_name>", "location": "<section > bullet>", "current": "<what it says now>", "fix": "<exact fix instruction>"}
+  ],
+  "inflation_flags": [
+    {"location": "<section>", "claim": "<inflated claim>", "evidence": "<what evidence actually shows>", "rewrite": "<calibrated rewrite>"}
+  ],
+  "missed_keywords": [
+    {"keyword": "<keyword>", "in_body": false, "suggestion": "<where and how to add it>"}
+  ],
+  "verdict": "<one sentence recruiter reaction>"
+}`;
+
+// ── CV rating helpers ─────────────────────────────────────────
+function parseRating(text) {
+  // Try JSON parsing first (new structured format)
+  try {
+    // Robust JSON extraction: find first { and last } to handle prose wrappers and code fences
+    const firstBrace = text.indexOf('{');
+    const lastBrace = text.lastIndexOf('}');
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) throw new Error('No JSON object found');
+    const jsonText = text.substring(firstBrace, lastBrace + 1);
+    const parsed = JSON.parse(jsonText);
+
+    if (parsed && typeof parsed.overall === 'number') {
+      const structuredFixes = {
+        rule_violations: parsed.rule_violations || [],
+        inflation_flags: parsed.inflation_flags || [],
+        missed_keywords: parsed.missed_keywords || []
+      };
+
+      // Stringify structured fixes for backwards-compat improvements field
+      const improvementLines = [
+        ...structuredFixes.rule_violations.map(v => `[RULE] ${v.location}: ${v.fix}`),
+        ...structuredFixes.inflation_flags.map(f => `[INFLATION] ${f.location} — "${f.claim}" → "${f.rewrite}"`),
+        ...structuredFixes.missed_keywords.map(k => `[KEYWORD] Add "${k.keyword}": ${k.suggestion}`)
+      ];
+
+      return {
+        overall: parsed.overall,
+        scores: {
+          relevanceOptimization: parsed.scores?.relevanceOptimization ?? 5,
+          contentQuality: parsed.scores?.contentQuality ?? 5,
+          calibration: parsed.scores?.calibration ?? 5,
+          atsCoverage: parsed.scores?.atsCoverage ?? 5,
+          ruleCompliance: parsed.scores?.ruleCompliance ?? 5
+        },
+        improvements: improvementLines.join('\n'),
+        verdict: parsed.verdict || '',
+        structuredFixes,
+        raw: text
+      };
+    }
+  } catch (_) {
+    // Fall through to legacy regex parsing
+  }
+
+  // Legacy regex fallback for old prose format
+  const extractScore = (label) => {
+    const m = text.match(new RegExp(`${label}:\\s*(\\d+(?:\\.\\d+)?)\\s*/\\s*10`, 'i'));
+    return m ? parseFloat(m[1]) : 5;
+  };
+
+  const improvementsMatch = text.match(/IMPROVEMENTS:\s*([\s\S]*?)(?=VERDICT:|$)/i);
+  const verdictMatch = text.match(/VERDICT:\s*(.+)/i);
+
+  return {
+    overall: extractScore('OVERALL'),
+    scores: {
+      relevanceOptimization: extractScore('RELEVANCE_OPTIMIZATION'),
+      contentQuality: extractScore('CONTENT_QUALITY'),
+      calibration: extractScore('CALIBRATION'),
+      atsCoverage: extractScore('ATS_COVERAGE'),
+      ruleCompliance: extractScore('RULE_COMPLIANCE')
+    },
+    improvements: improvementsMatch ? improvementsMatch[1].trim() : '',
+    verdict: verdictMatch ? verdictMatch[1].trim() : '',
+    structuredFixes: { rule_violations: [], inflation_flags: [], missed_keywords: [] },
+    raw: text
+  };
+}
+
+async function rateCVText(cvText, jobContext, profileContext) {
+  const message = await anthropic.messages.create({
+    model: MODELS.smart,
+    max_tokens: 1500,
+    system: CV_RATER_PROMPT,
+    messages: [{
+      role: 'user',
+      content: `<cv>\n${cvText}\n</cv>\n\n<job>\n${jobContext}\n</job>\n\n<candidate>\n${profileContext}\n</candidate>`
+    }]
+  });
+  return parseRating(message.content[0].text);
+}
+
+// ── CV PDF generator helper ───────────────────────────────────
+async function generatePDF(cvText, profile, template, jobId) {
+  const pup = getPuppeteer();
+  let browser;
+  try {
+    browser = await pup.launch({
+      headless: 'new',
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
+    });
+    const page = await browser.newPage();
+    const htmlContent = cvTextToHtml(cvText, profile, template);
+    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+    const pdfBuffer = await page.pdf({
+      format: 'A4',
+      margin: { top: '1.2cm', bottom: '1.2cm', left: '0cm', right: '0cm' },
+      printBackground: true
+    });
+
+    const filename = `${(jobId || 'cv-' + Date.now())}.pdf`;
+    const pdfPath = join(CVS_DIR, filename);
+    writeFileSync(pdfPath, pdfBuffer);
+
+    console.log(`[AI] CV PDF generated: ${filename}`);
+    return { pdfPath: `data/cvs/${filename}`, pdfBase64: pdfBuffer.toString('base64') };
+  } finally {
+    if (browser) try { await browser.close(); } catch {}
+  }
+}
+
+// ── CL generation prompt builder ────────────────────────────
+function buildCLSystemPrompt(language = 'en') {
+  const isPL = language === 'pl';
+  const formatOverride = isPL
+    ? `\n<format_override>\nWAŻNE — Wymagania formatowania wyjścia:\n- Użyj nagłówków markdown ## A., ## B., ## C. do rozdzielenia sekcji.\n- Treść listu motywacyjnego: czysty tekst, bez markdown.\n- Pisz WYŁĄCZNIE po polsku.\n</format_override>`
+    : `\n<format_override>\nIMPORTANT — Output formatting requirements:\n- Use markdown headers ## A., ## B., ## C. to separate sections.\n- Cover letter body: plain text only, no markdown.\n</format_override>`;
+
+  const prompt = loadCLGenerationPrompt();
+  if (prompt) {
+    return prompt + formatOverride + '\n\n' + EXPERIENCE_TRANSFORMATION_PROMPT;
+  }
+
+  // Inline fallback if file not found
+  return (isPL
+    ? 'Jesteś doradcą kariery piszącym listy motywacyjne dla specjalistów IT na warszawskim rynku pracy.\nPisz WYŁĄCZNIE po polsku.\n\nZasady:\n- 3-4 akapity maksymalnie\n- Zacznij od "Szanowni Państwo z [Firma]"\n- NIE używaj ogólnikowych fraz typu "Zwracam się z uprzejmą prośbą"\n- Odwołuj się do konkretnych umiejętności z oferty\n- Tylko czysty tekst, bez formatowania markdown'
+    : 'You are a career advisor writing cover letters for tech professionals in the Warsaw job market.\n\nRules:\n- Write 3-4 paragraphs maximum\n- Address "Dear Hiring Team at [Company]"\n- Do NOT use generic filler phrases like "I am writing to express my interest"\n- Reference specific skills from the job listing that match the candidate\n- Output plain text only, no markdown formatting')
+    + '\n\n' + EXPERIENCE_TRANSFORMATION_PROMPT;
+}
+
+// Parse structured CL output into sections A (cover letter), B (tailoring notes), C (filename)
+function parseCLOutput(text) {
+  const sectionA = text.match(/##\s*A\.?\s*Tailored Cover Letter\s*\n([\s\S]*?)(?=##\s*B\.?\s*Tailoring Notes|$)/i);
+  const sectionB = text.match(/##\s*B\.?\s*Tailoring Notes\s*\n([\s\S]*?)(?=##\s*C\.?\s*Filename Suggestion|$)/i);
+  const sectionC = text.match(/##\s*C\.?\s*Filename Suggestion\s*\n([\s\S]*?)$/i);
+
+  const coverLetter = (sectionA ? sectionA[1] : text).trim();
+  const tailoringNotes = sectionB ? sectionB[1].trim() : null;
+  const filenameSuggestion = sectionC ? sectionC[1].trim().replace(/[`\n]/g, '') : null;
+
+  return { coverLetter, tailoringNotes, filenameSuggestion };
+}
 
 // ── AI: Generate Cover Letter ─────────────────────────────────
 app.post('/api/generate-cover-letter', aiLimiter, async (req, res) => {
@@ -703,43 +1167,8 @@ app.post('/api/generate-cover-letter', aiLimiter, async (req, res) => {
   try {
     const message = await anthropic.messages.create({
       model: MODELS.fast,
-      max_tokens: 1500,
-      system: isPL
-        ? `Jesteś doradcą kariery piszącym listy motywacyjne dla specjalistów IT na warszawskim rynku pracy.
-Pisz WYŁĄCZNIE po polsku.
-
-Zasady:
-- 3-4 akapity maksymalnie
-- Zacznij od "Szanowni Państwo z [Firma]"
-- Akapit 1: Wyraź zainteresowanie stanowiskiem, wspomnij 1-2 kluczowe kwalifikacje
-- Akapit 2: Połącz doświadczenie i projekty kandydata z wymaganiami oferty
-- Akapit 3: Pokaż entuzjazm wobec firmy i roli
-- Akapit 4: Krótkie zakończenie z wezwaniem do działania
-- NIE używaj ogólnikowych fraz typu "Zwracam się z uprzejmą prośbą"
-- Odwołuj się do konkretnych umiejętności z oferty pasujących do kandydata
-- Odwołuj się do konkretnych projektów lub osiągnięć z profilu kandydata
-- Profesjonalny ale przystępny ton
-- Podpisz imieniem i nazwiskiem kandydata
-- Tylko czysty tekst, bez formatowania markdown
-
-${EXPERIENCE_TRANSFORMATION_PROMPT}`
-        : `You are a career advisor writing cover letters for tech professionals in the Warsaw job market.
-
-Rules:
-- Write 3-4 paragraphs maximum
-- Address "Dear Hiring Team at [Company]"
-- Paragraph 1: Express genuine interest in the specific role, mention 1-2 key qualifications
-- Paragraph 2: Connect the candidate's experience and projects to the job's specific requirements
-- Paragraph 3: Show enthusiasm for the company and role
-- Paragraph 4: Brief closing with call to action
-- Do NOT use generic filler phrases like "I am writing to express my interest"
-- Reference specific skills from the job listing that match the candidate
-- Reference specific projects or achievements from the candidate's profile
-- Professional but personable tone
-- Sign off with the candidate's name
-- Output plain text only, no markdown formatting
-
-${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+      max_tokens: 2000,
+      system: buildCLSystemPrompt(language),
       messages: [{
         role: 'user',
         content: `${isPL ? 'Napisz list motywacyjny dla tego kandydata aplikującego na to stanowisko.' : 'Write a cover letter for this candidate applying to this job.'}
@@ -754,7 +1183,8 @@ ${jobContext}
       }]
     });
 
-    res.json({ coverLetter: message.content[0].text });
+    const { coverLetter, tailoringNotes, filenameSuggestion } = parseCLOutput(message.content[0].text);
+    res.json({ coverLetter, tailoringNotes, filenameSuggestion });
   } catch (err) {
     console.error('[AI] Cover letter generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -772,73 +1202,23 @@ app.post('/api/generate-cv', aiLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
   }
 
-  const formatInstructions = {
-    chronological: 'Use reverse-chronological format: Professional Summary, then Work Experience (most recent first), Projects, Skills, Education, Languages.',
-    functional: 'Use functional/skills-based format: Professional Summary, then Skills & Expertise (grouped by category with examples), Key Projects, Work Experience (brief), Education, Languages.',
-    hybrid: 'Use hybrid format: Professional Summary, Key Skills (brief list), Work Experience with skill highlights, Projects, Education, Languages.'
-  };
-
   const jobContext = buildJobContext(job);
   const profileContext = buildProfileContext(profile);
-  const isPL = language === 'pl';
 
   try {
     const message = await anthropic.messages.create({
       model: MODELS.smart,
-      max_tokens: 3000,
-      system: isPL
-        ? `Jesteś profesjonalnym autorem CV specjalizującym się w branży IT i AI na warszawskim rynku pracy.
-Pisz WYŁĄCZNIE po polsku.
-
-Twoje zadanie: Stwórz dopasowane CV dla kandydata, zoptymalizowane pod konkretną ofertę pracy.
-
-Format: ${formatInstructions[format] || formatInstructions.chronological}
-
-Zasady:
-- Tylko czysty tekst — bez markdowna, HTML, pogrubień/kursywy
-- Używaj WIELKICH LITER dla nagłówków sekcji (np. PODSUMOWANIE ZAWODOWE, DOŚWIADCZENIE)
-- Używaj myślników (-) dla punktów
-- Ogranicz do 1-2 stron tekstu
-- Podkreślaj umiejętności i doświadczenie pasujące do wymagań oferty — pasujące umiejętności jako pierwsze
-- Napisz przekonujące podsumowanie zawodowe (2-3 zdania) kierowane do docelowej roli
-- Dla projektów podkreślaj osiągnięcia techniczne i użyte technologie
-- Bądź konkretny i określaj ilościowo osiągnięcia gdzie to możliwe
-- Nie wymyślaj doświadczenia — używaj tylko tego co podał kandydat
-
-${EXPERIENCE_TRANSFORMATION_PROMPT}`
-        : `You are a professional CV writer specialising in tech and AI industry CVs for the Warsaw job market.
-
-Your task: Create a tailored CV for the candidate, optimised for the specific job they are targeting.
-
-Format: ${formatInstructions[format] || formatInstructions.chronological}
-
-Rules:
-- Output plain text only — no markdown, no HTML, no bold/italic markers
-- Use CAPS for section headers (e.g., PROFESSIONAL SUMMARY, WORK EXPERIENCE)
-- Use dashes (-) for bullet points
-- Keep to 1-2 pages of text
-- Emphasise skills and experience that match the target job's requirements — list matching skills first
-- Write a compelling professional summary (2-3 sentences) that speaks directly to the target role
-- For projects, highlight technical achievements and technologies used
-- Be specific and quantify achievements where possible
-- Do not fabricate experience — only use what the candidate provides
-
-${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+      max_tokens: 4000,
+      system: buildCVSystemPrompt(language),
       messages: [{
         role: 'user',
-        content: `${isPL ? 'Stwórz dopasowane CV dla tego kandydata pod tę konkretną ofertę pracy.' : 'Create a tailored CV for this candidate targeting this specific job.'}
-
-<candidate>
-${profileContext}
-</candidate>
-
-<target_job>
-${jobContext}
-</target_job>`
+        content: `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`
       }]
     });
 
-    res.json({ cv: message.content[0].text, format });
+    const raw = message.content[0].text;
+    const { cvText, tailoringNotes, filenameSuggestion } = parseCVOutput(raw);
+    res.json({ cv: cvText, tailoringNotes, filenameSuggestion, format });
   } catch (err) {
     console.error('[AI] CV generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -1263,9 +1643,17 @@ app.post('/api/session/start', generalLimiter, async (req, res) => {
   }
 
   try {
+    // Close any existing headless browser for this portal so the profile isn't locked
+    if (portalBrowsers[portal]) {
+      try { await portalBrowsers[portal].close(); } catch {}
+      delete portalBrowsers[portal];
+    }
+    const profileDir = join(BROWSER_PROFILES_DIR, portal.replace(/[^a-z0-9.-]/gi, '_'));
+    mkdirSync(profileDir, { recursive: true });
     const pup = getPuppeteer();
     const browser = await pup.launch({
       headless: false, // VISIBLE browser for manual login
+      userDataDir: profileDir,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
              '--window-size=1280,900', '--window-position=100,100']
     });
@@ -1419,6 +1807,22 @@ app.put('/api/apply-queue/settings', generalLimiter, (req, res) => {
   res.json(data.settings);
 });
 
+app.post('/api/apply-queue/link-cvs', generalLimiter, (req, res) => {
+  const data = loadQueue();
+  const cvsDir = join(__dirname, 'data', 'cvs');
+  let linked = 0;
+  const items = [];
+  for (const item of data.queue) {
+    const pdfPath = join(cvsDir, `${item.jobId}.pdf`);
+    if (existsSync(pdfPath)) {
+      updateQueueItem(item.jobId, { cvPdfPath: `data/cvs/${item.jobId}.pdf` });
+      linked++;
+      items.push(item.jobId);
+    }
+  }
+  res.json({ linked, items });
+});
+
 app.post('/api/apply-queue/process', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
@@ -1426,11 +1830,12 @@ app.post('/api/apply-queue/process', generalLimiter, async (req, res) => {
   if (isProcessing()) {
     return res.status(409).json({ error: 'Apply queue is already being processed', code: 'PROCESSING_IN_PROGRESS' });
   }
+  const dryRun = req.body?.dryRun === true;
   // Don't await — let it run in background
-  processApprovedJobs(getCredentials, getBrowserForApply).catch(err =>
+  processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun }).catch(err =>
     console.error('[auto-apply] Process failed:', err.message)
   );
-  res.json({ status: 'started' });
+  res.json({ status: 'started', dryRun });
 });
 
 app.get('/api/apply-log', (req, res) => {
@@ -1507,178 +1912,291 @@ function renderSectionItems(items) {
   return html;
 }
 
-function cvTextToHtml(cvText, profile, template = 'classic') {
-  const sections = parseCVText(cvText, profile?.name);
-  switch (template) {
-    case 'modern': return renderModernCV(sections, profile);
-    case 'minimal': return renderMinimalCV(sections, profile);
-    default: return renderClassicCV(sections, profile);
+function parseExperienceEntries(items) {
+  const entries = [];
+  let current = null;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.type === 'text') {
+      const isDate = /\d{4}/.test(item.text) && item.text.length < 40;
+      if (current && isDate && !current.dates) {
+        current.dates = item.text;
+      } else if (!isDate) {
+        if (current) entries.push(current);
+        const dashIdx = item.text.indexOf(' — ');
+        const emIdx = item.text.indexOf(' – ');
+        const sepIdx = dashIdx !== -1 ? dashIdx : emIdx;
+        if (sepIdx !== -1) {
+          const parts = item.text.split(item.text[sepIdx + 1] === '—' || item.text[sepIdx + 1] === '\u2014' ? ' — ' : ' \u2013 ');
+          const role = parts[0].trim();
+          const companyPart = parts.slice(1).join(' — ').trim();
+          const commaIdx = companyPart.lastIndexOf(', ');
+          const company = commaIdx !== -1 && companyPart.split(', ').length > 1 ? companyPart.substring(0, commaIdx) : companyPart;
+          current = { title: role, company, dates: '', bullets: [] };
+        } else {
+          current = { title: item.text, company: '', dates: '', bullets: [] };
+        }
+      }
+    } else if (item.type === 'bullet' && current) {
+      current.bullets.push(item.text);
+    }
   }
+  if (current) entries.push(current);
+  return entries;
 }
 
-// ── Template: Classic ────────────────────────────────────────
+function parseProjectEntries(items) {
+  const entries = [];
+  let current = null;
+  for (const item of items) {
+    if (item.type === 'text') {
+      if (current) entries.push(current);
+      const bracketMatch = item.text.match(/^(.+?)\s*\[(.+?)\]\s*$/);
+      if (bracketMatch) {
+        current = { name: bracketMatch[1].trim(), techStack: bracketMatch[2].trim(), bullets: [] };
+      } else {
+        current = { name: item.text, techStack: '', bullets: [] };
+      }
+    } else if (item.type === 'bullet' && current) {
+      current.bullets.push(item.text);
+    }
+  }
+  if (current) entries.push(current);
+  return entries;
+}
 
-function renderClassicCV(sections, profile) {
+function categorizeSkills(skills) {
+  if (!skills || !skills.length) return [];
+  const aiKeywords = ['claude', 'gpt', 'openai', 'anthropic', 'langchain', 'autogpt', 'n8n', 'make', 'huggingface', 'llm', 'rag', 'prompt', 'ai', 'ml', 'tensorflow', 'pytorch', 'crewai', 'copilot'];
+  const webKeywords = ['react', 'vue', 'angular', 'html', 'css', 'javascript', 'typescript', 'node', 'express', 'next', 'svelte', 'tailwind', 'bootstrap'];
+  const dataKeywords = ['python', 'sql', 'pandas', 'numpy', 'excel', 'tableau', 'power bi', 'r ', 'spark', 'kafka', 'dbt', 'airflow'];
+  const devopsKeywords = ['docker', 'kubernetes', 'aws', 'azure', 'gcp', 'ci/cd', 'git', 'linux', 'nginx', 'terraform', 'ansible'];
+  const aiGroup = [], webGroup = [], dataGroup = [], devopsGroup = [], otherGroup = [];
+  for (const sk of skills) {
+    const name = (typeof sk === 'string' ? sk : sk.name).toLowerCase();
+    if (aiKeywords.some(k => name.includes(k))) aiGroup.push(sk);
+    else if (dataKeywords.some(k => name.includes(k))) dataGroup.push(sk);
+    else if (webKeywords.some(k => name.includes(k))) webGroup.push(sk);
+    else if (devopsKeywords.some(k => name.includes(k))) devopsGroup.push(sk);
+    else otherGroup.push(sk);
+  }
+  const result = [];
+  if (aiGroup.length) result.push({ category: 'AI & Automation', skills: aiGroup });
+  if (webGroup.length) result.push({ category: 'Web & Frontend', skills: webGroup });
+  if (dataGroup.length) result.push({ category: 'Data & Programming', skills: dataGroup });
+  if (devopsGroup.length) result.push({ category: 'DevOps & Cloud', skills: devopsGroup });
+  if (otherGroup.length) result.push({ category: 'Other', skills: otherGroup });
+  return result;
+}
+
+function renderLangDots(level) {
+  const lvlMap = { native: 5, fluent: 5, intermediate: 3, conversational: 3, basic: 2, elementary: 1 };
+  const filled = lvlMap[(level || '').toLowerCase()] || 2;
+  return Array.from({ length: 5 }, (_, i) =>
+    `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:2px;background:${i < filled ? '#8B7355' : '#d1d5db'};"></span>`
+  ).join('');
+}
+
+function cvTextToHtml(cvText, profile, _template) {
+  const sections = parseCVText(cvText, profile?.name);
+  return renderCV(sections, profile);
+}
+
+// ── CV Template (single, warm brown / Polish style) ────────────
+
+function renderCV(sections, profile) {
+  const BROWN = '#8B7355';
+  const SIDEBAR_BG = '#f5ede0';
+
   const name = esc_html(profile?.name || 'Candidate');
-  const title = esc_html(profile?.title || '');
-  const contact = [profile?.email, profile?.phone, profile?.location || 'Warsaw, Poland'].filter(Boolean);
+  const titleText = esc_html(profile?.title || '');
   const photo = profile?.photo || null;
+  const initials = (profile?.name || 'CV').split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const languages = profile?.languages || [];
 
-  const body = sections.map(s => {
-    if (!s.title) return renderSectionItems(s.items);
-    return `<h2>${esc_html(s.title)}</h2>${renderSectionItems(s.items)}`;
+  const sidebarKeywords = ['about', 'o mnie', 'podsumow', 'summary', 'profile',
+    'education', 'wykształcen', 'language', 'język', 'additional skill', 'dodatkow', 'umiej'];
+  const certKeywords = ['certif', 'certyfikat', 'course', 'kurs', 'szkoleni'];
+  const expKeywords = ['experience', 'doświadcz'];
+  const projKeywords = ['project', 'projekt'];
+
+  const sidebarSections = [];
+  const certSections = [];
+  const expSections = [];
+  const projSections = [];
+  const mainOtherSections = [];
+
+  for (const s of sections) {
+    const tl = (s.title || '').toLowerCase();
+    if (s.title && sidebarKeywords.some(k => tl.includes(k))) {
+      sidebarSections.push(s);
+    } else if (s.title && certKeywords.some(k => tl.includes(k))) {
+      certSections.push(s);
+    } else if (s.title && expKeywords.some(k => tl.includes(k))) {
+      expSections.push(s);
+    } else if (s.title && projKeywords.some(k => tl.includes(k))) {
+      projSections.push(s);
+    } else {
+      mainOtherSections.push(s);
+    }
+  }
+
+  const expSection = expSections[0] || null;
+  const projSection = projSections[0] || null;
+  const summarySection = sidebarSections.find(s => /about|o mnie|podsumow|summary|profile/i.test(s.title || ''));
+  const eduSections = sidebarSections.filter(s => /education|wykształcen/i.test(s.title || ''));
+  const langSections = sidebarSections.filter(s => /language|język/i.test(s.title || ''));
+  const addSkillSections = sidebarSections.filter(s => /additional|dodatkow|umiej/i.test(s.title || ''));
+
+  const expEntries = expSection ? parseExperienceEntries(expSection.items) : [];
+  const projEntries = projSection ? parseProjectEntries(projSection.items) : (profile?.projects || []).map(p => ({
+    name: typeof p === 'string' ? p : (p.name || p.title || ''),
+    techStack: typeof p === 'object' ? (p.tech || p.stack || '') : '',
+    bullets: typeof p === 'object' && p.description ? [p.description] : [],
+  }));
+
+  const pill = (text) => '<div class="sec-pill">' + esc_html(text) + '</div>';
+
+  const expHtml = expEntries.map(e =>
+    '<div class="exp-entry">' +
+    '<div class="exp-company">' + esc_html(e.company) + '</div>' +
+    '<div class="exp-role">' + esc_html(e.title) + '</div>' +
+    '<div class="exp-dates">' + esc_html(e.dates) + '</div>' +
+    (e.bullets.length ? '<ul>' + e.bullets.map(b => '<li>' + esc_html(b) + '</li>').join('') + '</ul>' : '') +
+    '</div>'
+  ).join('');
+
+  // Prominent project cards — up to 6 in a 3-column grid
+  const projHtml = projEntries.length
+    ? pill(projSection ? projSection.title : 'Selected Projects') +
+      '<div class="proj-grid">' +
+      projEntries.slice(0, 6).map(p =>
+        '<div class="proj-card">' +
+        '<div class="proj-name">' + esc_html(p.name) + '</div>' +
+        (p.techStack ? '<div class="proj-tech">' + esc_html(p.techStack) + '</div>' : '') +
+        (p.bullets.length ? '<div class="proj-desc">' + esc_html(p.bullets[0]) + '</div>' : '') +
+        '</div>'
+      ).join('') +
+      '</div>'
+    : '';
+
+  const certHtml = certSections.map(s => {
+    const items = s.items.map(i => '<div class="cert-item">' + esc_html(i.text) + '</div>').join('');
+    return pill(s.title) + '<div class="cert-grid">' + items + '</div>';
   }).join('');
+
+  const mainOtherHtml = mainOtherSections.map(s => {
+    if (!s.title) return renderSectionItems(s.items);
+    return pill(s.title) + renderSectionItems(s.items);
+  }).join('');
+
+  const summaryHtml = summarySection
+    ? pill(summarySection.title) + '<p class="sb-summary">' +
+      summarySection.items.filter(i => i.type === 'text').map(i => esc_html(i.text)).join(' ') + '</p>'
+    : '';
+
+  const contactHtml = pill('Kontakt') +
+    '<div class="sb-contact">' +
+    (profile && profile.phone ? '<div>&#9742; ' + esc_html(profile.phone) + '</div>' : '') +
+    (profile && profile.email ? '<div>&#9993; ' + esc_html(profile.email) + '</div>' : '') +
+    '<div>&#128205; ' + esc_html((profile && profile.location) || 'Warsaw, Poland') + '</div>' +
+    '</div>';
+
+  const eduHtml = eduSections.map(s =>
+    pill(s.title) + s.items.map(i =>
+      i.type === 'bullet'
+        ? '<p class="sb-bullet">&#8226; ' + esc_html(i.text) + '</p>'
+        : '<p class="sb-text">' + esc_html(i.text) + '</p>'
+    ).join('')
+  ).join('');
+
+  const langHtml = languages.length
+    ? pill('Języki') + '<ul class="sb-list">' + languages.map(l =>
+        '<li>' + esc_html(l.language) + (l.level ? ' – ' + esc_html(l.level) : '') + '</li>'
+      ).join('') + '</ul>'
+    : langSections.map(s =>
+        pill(s.title) + s.items.map(i => '<p class="sb-text">' + esc_html(i.text) + '</p>').join('')
+      ).join('');
+
+  const addSkillHtml = addSkillSections.map(s =>
+    pill(s.title) + s.items.map(i =>
+      i.type === 'bullet'
+        ? '<p class="sb-bullet">&#8226; ' + esc_html(i.text) + '</p>'
+        : '<p class="sb-text">' + esc_html(i.text) + '</p>'
+    ).join('')
+  ).join('');
+
+  const photoEl = photo
+    ? '<img class="sb-photo" src="' + photo + '" alt="">'
+    : '<div class="sb-photo-ph"><span class="sb-initials">' + esc_html(initials) + '</span></div>';
 
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5pt;
-         line-height: 1.55; color: #1a1a1a; max-width: 700px; margin: 0 auto; }
-  .header { margin-bottom: 14px; border-bottom: 2px solid #2c3e50; padding-bottom: 10px;
-            display: flex; align-items: center; gap: 16px; }
-  .header-photo { width: 70px; height: 70px; border-radius: 50%; object-fit: cover;
-                  border: 2px solid #2c3e50; flex-shrink: 0; }
-  .header-text { flex: 1; }
-  h1 { font-family: Georgia, Cambria, serif; font-size: 22pt; font-weight: 700;
-       color: #2c3e50; margin-bottom: 2px; letter-spacing: 0.5px; }
-  .title { font-size: 11pt; color: #555; font-style: italic; margin-bottom: 6px; }
-  .contact { font-size: 8.5pt; color: #666; }
-  .contact span { margin-right: 12px; }
-  h2 { font-size: 10pt; text-transform: uppercase; letter-spacing: 2px; color: #2c3e50;
-       border-bottom: 1px solid #ddd; padding-bottom: 3px; margin: 14px 0 6px; font-weight: 600; }
-  p { margin: 2px 0; font-size: 10.5pt; }
-  ul { margin: 3px 0; padding-left: 18px; }
-  li { margin: 2px 0; font-size: 10.5pt; }
-  li::marker { color: #2c3e50; }
-</style></head><body>
-  <div class="header">
-    ${photo ? `<img class="header-photo" src="${photo}" alt="">` : ''}
-    <div class="header-text">
-      <h1>${name}</h1>
-      ${title ? `<div class="title">${title}</div>` : ''}
-      <div class="contact">${contact.map(c => `<span>${esc_html(c)}</span>`).join('')}</div>
-    </div>
-  </div>
-  ${body}
-</body></html>`;
-}
-
-// ── Template: Modern ─────────────────────────────────────────
-
-function renderModernCV(sections, profile) {
-  const name = esc_html(profile?.name || 'Candidate');
-  const title = esc_html(profile?.title || '');
-  const photo = profile?.photo || null;
-  const contact = [
-    profile?.email ? `&#9993; ${esc_html(profile.email)}` : '',
-    profile?.phone ? `&#9742; ${esc_html(profile.phone)}` : '',
-    `&#9679; ${esc_html(profile?.location || 'Warsaw, Poland')}`
-  ].filter(Boolean);
-
-  const skills = (profile?.skills || []).slice(0, 15);
-  const languages = (profile?.languages || []).map(l =>
-    `${esc_html(l.language)} (${esc_html(l.level)})`
-  );
-
-  // Sidebar sections: skills + languages from profile data
-  // Main sections: everything from the CV text
-  const mainBody = sections.map(s => {
-    if (!s.title) return renderSectionItems(s.items);
-    return `<div class="section"><h2>${esc_html(s.title)}</h2>${renderSectionItems(s.items)}</div>`;
-  }).join('');
-
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
   body { font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-size: 9.5pt;
-         line-height: 1.45; color: #1a1a1a; }
-  .top-bar { background: #1e3a5f; color: #e8edf2; padding: 20px 24px; display: flex;
-             align-items: flex-start; gap: 24px; }
-  .top-bar .name-block { flex: 1; }
-  .top-bar-photo { width: 75px; height: 75px; border-radius: 50%; object-fit: cover;
-                   border: 3px solid rgba(255,255,255,0.3); flex-shrink: 0; }
-  .top-bar h1 { font-size: 20pt; font-weight: 700; color: #fff; margin-bottom: 2px; line-height: 1.2; }
-  .top-bar .title { font-size: 10pt; color: #93c5fd; font-style: italic; margin-bottom: 8px; }
-  .top-bar .contact-item { font-size: 8pt; color: #cbd5e1; display: inline-block; margin-right: 14px; }
-  .sidebar-data { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
-  .sidebar-data .col { }
-  .sidebar-data h3 { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 2px; color: #93c5fd;
-                      margin-bottom: 4px; }
-  .skill-tag { display: inline-block; font-size: 7.5pt; padding: 1px 6px; margin: 1px 1px;
-               border: 1px solid rgba(147,197,253,0.4); border-radius: 8px; color: #e0e7ff; }
-  .lang-item { font-size: 8pt; color: #cbd5e1; }
-  .main { padding: 14px 24px 20px; }
-  .section { margin-bottom: 8px; }
-  h2 { font-size: 9pt; text-transform: uppercase; letter-spacing: 1.5px; color: #1e3a5f;
-       border-left: 3px solid #2563eb; padding-left: 8px; margin: 10px 0 5px; font-weight: 600; }
-  p { margin: 1px 0; font-size: 9.5pt; }
-  ul { margin: 2px 0; padding-left: 16px; }
-  li { margin: 1px 0; font-size: 9.5pt; }
-  li::marker { color: #2563eb; }
+         line-height: 1.45; color: #2a1f0e; display: flex; flex-direction: column; height: 100%; }
+  .layout { display: flex; flex: 1; }
+  .sidebar { width: 35%; background: ${SIDEBAR_BG}; padding: 18px 14px 14px; display: flex; flex-direction: column; }
+  .sb-photo-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
+  .sb-photo { width: 120px; height: 120px; border-radius: 50%; object-fit: cover; border: 3px solid ${BROWN}; }
+  .sb-photo-ph { width: 120px; height: 120px; border-radius: 50%; background: ${BROWN};
+                 display: flex; align-items: center; justify-content: center; }
+  .sb-initials { color: #fff; font-size: 28pt; font-weight: 700; letter-spacing: 1px; }
+  .sb-summary { font-size: 8.5pt; color: #3a2a10; line-height: 1.55; margin: 4px 0 8px; }
+  .sb-contact { font-size: 8pt; color: #3a2a10; line-height: 2; margin: 4px 0 8px; }
+  .sb-text { font-size: 8pt; color: #3a2a10; margin: 1px 0; }
+  .sb-bullet { font-size: 8pt; color: #3a2a10; margin: 1px 0; }
+  .sb-list { list-style: none; padding: 0; margin: 4px 0 8px; }
+  .sb-list li { font-size: 8pt; color: #3a2a10; padding: 1px 0; }
+  .sb-list li::before { content: '\u2022 '; color: ${BROWN}; }
+  .main { flex: 1; background: #fff; padding: 18px 18px 14px; min-width: 0; }
+  .main-name { font-size: 22pt; font-weight: 900; color: ${BROWN}; text-transform: uppercase;
+               letter-spacing: 1px; line-height: 1.05; margin-bottom: 2px; }
+  .main-title { font-size: 9.5pt; color: #6b5030; letter-spacing: 0.8px; margin-bottom: 12px; }
+  .exp-entry { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #e8ddd0; page-break-inside: avoid; }
+  .exp-entry:last-child { border-bottom: none; }
+  .exp-company { font-size: 9.5pt; font-weight: 700; color: #2a1f0e; }
+  .exp-role { font-size: 9pt; color: #6b5030; font-style: italic; margin-top: 1px; }
+  .exp-dates { font-size: 8pt; color: #999; margin-top: 1px; margin-bottom: 3px; }
+  ul { margin: 2px 0; padding-left: 14px; }
+  li { margin: 1px 0; font-size: 8.5pt; }
+  li::marker { color: ${BROWN}; }
+  p { margin: 1px 0; font-size: 9pt; }
+  .proj-grid { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 10px; }
+  .proj-card { flex: 1 1 calc(33.3% - 4px); min-width: 110px; background: ${SIDEBAR_BG};
+               border: 1px solid #d4c0a0; border-left: 3px solid ${BROWN};
+               border-radius: 3px; padding: 7px 9px; }
+  .proj-name { font-size: 8.5pt; font-weight: 700; color: #2a1f0e; margin-bottom: 2px; }
+  .proj-tech { font-size: 7pt; color: ${BROWN}; font-style: italic; margin-bottom: 2px; }
+  .proj-desc { font-size: 7.5pt; color: #555; line-height: 1.4; }
+  .cert-grid { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 4px 0 8px; }
+  .cert-item { font-size: 8pt; color: #3a2a10; flex: 1 1 calc(50% - 5px); min-width: 120px; }
+  .cert-item::before { content: '\u2022 '; color: ${BROWN}; }
+  .sec-pill { display: inline-block; background: ${BROWN}; color: #fff; font-size: 7.5pt;
+              font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;
+              padding: 3px 14px; border-radius: 20px; margin: 8px 0 5px; }
 </style></head><body>
-  <div class="top-bar">
-    ${photo ? `<img class="top-bar-photo" src="${photo}" alt="">` : ''}
-    <div class="name-block">
-      <h1>${name}</h1>
-      ${title ? `<div class="title">${title}</div>` : ''}
-      <div>${contact.map(c => `<span class="contact-item">${c}</span>`).join('')}</div>
+  <div class="layout">
+    <div class="sidebar">
+      <div class="sb-photo-wrap">${photoEl}</div>
+      ${summaryHtml}
+      ${contactHtml}
+      ${eduHtml}
+      ${langHtml}
+      ${addSkillHtml}
     </div>
-    <div class="sidebar-data">
-      ${skills.length ? `<div class="col"><h3>Skills</h3><div>${skills.map(s => `<span class="skill-tag">${esc_html(typeof s === 'string' ? s : s.name)}</span>`).join('')}</div></div>` : ''}
-      ${languages.length ? `<div class="col"><h3>Languages</h3>${languages.map(l => `<div class="lang-item">${l}</div>`).join('')}</div>` : ''}
+    <div class="main">
+      <div class="main-name">${name}</div>
+      ${titleText ? '<div class="main-title">' + titleText + '</div>' : ''}
+      ${expEntries.length ? pill(expSection.title || 'Experience') + expHtml : ''}
+      ${projHtml}
+      ${certHtml}
+      ${mainOtherHtml}
     </div>
-  </div>
-  <div class="main">
-    ${mainBody}
   </div>
 </body></html>`;
 }
 
-// ── Template: Minimal ────────────────────────────────────────
-
-function renderMinimalCV(sections, profile) {
-  const name = esc_html(profile?.name || 'Candidate');
-  const title = esc_html(profile?.title || '');
-  const photo = profile?.photo || null;
-  const contact = [profile?.email, profile?.phone, profile?.location || 'Warsaw, Poland'].filter(Boolean);
-
-  const body = sections.map(s => {
-    if (!s.title) return renderSectionItems(s.items);
-    return `<div class="section"><h2>${esc_html(s.title.toLowerCase())}</h2>${renderSectionItems(s.items)}</div>`;
-  }).join('');
-
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Segoe UI', 'Helvetica Neue', sans-serif; font-size: 10pt;
-         line-height: 1.55; color: #111; max-width: 680px; margin: 0 auto; }
-  .header { margin-bottom: 24px; display: flex; align-items: center; gap: 16px; }
-  .header-photo { width: 60px; height: 60px; border-radius: 50%; object-fit: cover;
-                  filter: grayscale(100%); flex-shrink: 0; }
-  .header-text { flex: 1; }
-  h1 { font-family: 'Consolas', 'SF Mono', 'Courier New', monospace; font-size: 24pt;
-       font-weight: 300; color: #111; letter-spacing: -0.5px; margin-bottom: 2px; }
-  .title { font-size: 10pt; color: #888; margin-bottom: 4px; }
-  .contact { font-size: 8pt; color: #999; letter-spacing: 0.3px; }
-  .contact span::after { content: '  /  '; color: #ccc; }
-  .contact span:last-child::after { content: ''; }
-  .section { margin-bottom: 18px; }
-  h2 { font-family: 'Consolas', 'SF Mono', monospace; font-size: 8.5pt; font-weight: 400;
-       text-transform: lowercase; letter-spacing: 3px; color: #888;
-       margin-bottom: 6px; }
-  p { margin: 2px 0; font-size: 10pt; color: #222; }
-  ul { margin: 3px 0; padding-left: 14px; list-style: none; }
-  li { margin: 2px 0; font-size: 10pt; color: #222; }
-  li::before { content: '—'; color: #bbb; margin-right: 6px; display: inline-block; }
-</style></head><body>
-  <div class="header">
-    ${photo ? `<img class="header-photo" src="${photo}" alt="">` : ''}
-    <div class="header-text">
-      <h1>${name}</h1>
-      ${title ? `<div class="title">${title}</div>` : ''}
-      <div class="contact">${contact.map(c => `<span>${esc_html(c)}</span>`).join('')}</div>
-    </div>
-  </div>
-  ${body}
-</body></html>`;
-}
 
 app.post('/api/generate-cv-pdf', aiLimiter, async (req, res) => {
   if (!anthropic) {
@@ -1690,57 +2208,153 @@ app.post('/api/generate-cv-pdf', aiLimiter, async (req, res) => {
   }
 
   try {
-    const isPL = language === 'pl';
     const profileContext = buildProfileContext(profile);
     const jobContext = buildJobContext(job);
-    const formatStr = format || 'chronological';
 
-    console.log(`[AI] Generating CV (${formatStr}, ${isPL ? 'PL' : 'EN'}) for ${job.title} at ${job.company}...`);
+    console.log(`[AI] Generating CV (${language === 'pl' ? 'PL' : 'EN'}) for ${job.title} at ${job.company}...`);
 
     const message = await anthropic.messages.create({
       model: MODELS.smart,
-      max_tokens: 3000,
-      system: isPL
-        ? `Jesteś profesjonalnym autorem CV specjalizującym się w rynku technologicznym/AI w Warszawie.\n\nFormat: ${formatStr}\n\nZasady:\n- Tylko tekst (bez markdown)\n- WIELKIE LITERY dla nagłówków sekcji\n- Myślniki dla punktów\n- Maks 1-2 strony\n- Podkreśl pasujące umiejętności na pierwszym miejscu\n- Kwantyfikuj osiągnięcia tam, gdzie to możliwe\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`
-        : `You are a professional CV writer specializing in the Warsaw tech/AI market.\n\nFormat: ${formatStr}\n\nRules:\n- Plain text only (no markdown)\n- CAPS for section headers\n- Dashes for bullet points\n- Max 1-2 pages\n- Emphasize matching skills first\n- Quantify achievements where possible\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+      max_tokens: 4000,
+      system: buildCVSystemPrompt(language),
       messages: [{
         role: 'user',
-        content: `${isPL ? 'Stwórz dopasowane CV' : 'Create a tailored CV'} (${formatStr}):\n\n<candidate>\n${profileContext}\n</candidate>\n\n<target_job>\n${jobContext}\n</target_job>`
+        content: `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`
       }]
     });
 
-    const cvText = message.content[0].text;
+    const raw = message.content[0].text;
+    const { cvText, tailoringNotes, filenameSuggestion } = parseCVOutput(raw);
 
-    // Generate PDF via Puppeteer
-    const pup = getPuppeteer();
-    let browser;
-    try {
-      browser = await pup.launch({
-        headless: 'new',
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
-      });
-      const page = await browser.newPage();
-      const htmlContent = cvTextToHtml(cvText, profile, template);
-      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-      const pdfBuffer = await page.pdf({
-        format: 'A4',
-        margin: { top: '2cm', bottom: '2cm', left: '2.5cm', right: '2.5cm' },
-        printBackground: true
-      });
-
-      const filename = `${(jobId || 'cv-' + Date.now())}.pdf`;
-      const pdfPath = join(CVS_DIR, filename);
-      writeFileSync(pdfPath, pdfBuffer);
-
-      console.log(`[AI] CV PDF generated: ${filename}`);
-      res.json({ cvText, pdfPath: `data/cvs/${filename}`, pdfBase64: pdfBuffer.toString('base64') });
-    } finally {
-      if (browser) try { await browser.close(); } catch {}
-    }
+    const pdf = await generatePDF(cvText, profile, template, jobId);
+    res.json({ cvText, tailoringNotes, filenameSuggestion, pdfPath: pdf.pdfPath, pdfBase64: pdf.pdfBase64 });
   } catch (err) {
     console.error('[AI] CV PDF generation failed:', err.message);
     res.status(500).json({ error: 'CV generation failed: ' + err.message });
   }
+});
+
+// ── AI: CV auto-refine pipeline ──────────────────────────────
+app.post('/api/generate-cv-refined', aiLimiter, async (req, res) => {
+  if (!anthropic) {
+    return res.status(503).json({ error: 'AI features require ANTHROPIC_API_KEY', code: 'AI_UNAVAILABLE' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+
+  const { profile, job, format, language, jobId, template, iterations = 2 } = req.body;
+
+  if (!profile || !job) {
+    send({ type: 'error', error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
+    return res.end();
+  }
+
+  const maxIter = Math.min(Math.max(1, iterations), 5);
+  const jobContext = buildJobContext(job);
+  const profileContext = buildProfileContext(profile);
+
+  let cvText, tailoringNotes, filenameSuggestion;
+  let previousCvText = null;
+  const ratings = [];
+
+  try {
+    for (let i = 0; i < maxIter; i++) {
+      send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'generating' });
+
+      let userContent;
+      if (i === 0 || ratings.length === 0) {
+        // Iteration 1: generate from scratch
+        userContent = `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`;
+      } else {
+        // Iteration 2+: correction-injection — apply only the specific fixes
+        const lastRating = ratings[ratings.length - 1];
+        const sf = lastRating.structuredFixes;
+        const hasStructuredFixes = sf &&
+          (sf.rule_violations?.length > 0 || sf.inflation_flags?.length > 0 || sf.missed_keywords?.length > 0);
+
+        let fixesBlock;
+        if (hasStructuredFixes) {
+          fixesBlock = `<fixes>\n${JSON.stringify(sf, null, 2)}\n</fixes>`;
+        } else {
+          // Fallback to prose improvements when structured fixes are empty
+          fixesBlock = `<improvements>\n${lastRating.improvements || lastRating.verdict || 'Improve overall quality, calibration, and ATS keyword coverage.'}\n</improvements>`;
+        }
+
+        userContent = `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>\n\n` +
+          `<previous_cv>\n${previousCvText}\n</previous_cv>\n\n` +
+          `${fixesBlock}\n\n` +
+          `Apply ONLY these specific fixes to the previous CV. Do not regenerate from scratch. Do not change anything that was not flagged. Output the corrected CV in the same format.`;
+      }
+
+      // Use full generation prompt for iter 1, correction prompt for iter 2+
+      const systemPrompt = (i === 0 || ratings.length === 0)
+        ? buildCVSystemPrompt(language)
+        : CV_CORRECTION_PROMPT;
+
+      const message = await anthropic.messages.create({
+        model: MODELS.smart,
+        max_tokens: 4000,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userContent }]
+      });
+
+      const parsed = parseCVOutput(message.content[0].text);
+      previousCvText = cvText || null;
+      cvText = parsed.cvText;
+      tailoringNotes = parsed.tailoringNotes;
+      filenameSuggestion = parsed.filenameSuggestion;
+
+      send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'rating' });
+      const rating = await rateCVText(cvText, jobContext, profileContext);
+      ratings.push(rating);
+      send({ type: 'rating', iteration: i + 1, overall: rating.overall, scores: rating.scores, verdict: rating.verdict });
+
+      // Regression gate: if any criterion dropped >0.5 AND overall didn't improve, revert
+      if (ratings.length >= 2 && previousCvText) {
+        const prev = ratings[ratings.length - 2];
+        const curr = ratings[ratings.length - 1];
+        const regressed = Object.keys(curr.scores).filter(k =>
+          (prev.scores[k] || 5) - (curr.scores[k] || 5) > 0.5
+        );
+        if (regressed.length >= 2 && curr.overall < prev.overall) {
+          console.log(`[AI] Regression detected in ${regressed.join(', ')} — reverting to previous iteration`);
+          cvText = previousCvText;
+          ratings.pop();
+          send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'regression_reverted', regressed });
+          break;
+        }
+      }
+
+      // Early stop if score is already good
+      if (rating.overall >= 7.5 && i < maxIter - 1) {
+        console.log(`[AI] CV scored ${rating.overall}/10 — early stop at iteration ${i + 1}`);
+        send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'early_stop' });
+        break;
+      }
+    }
+
+    send({ type: 'progress', phase: 'pdf' });
+    const pdf = await generatePDF(cvText, profile, template, jobId);
+
+    send({
+      type: 'complete',
+      cvText,
+      tailoringNotes,
+      filenameSuggestion,
+      pdfPath: pdf.pdfPath,
+      pdfBase64: pdf.pdfBase64,
+      ratings,
+      finalScore: ratings[ratings.length - 1].overall
+    });
+  } catch (err) {
+    console.error('[AI] CV refine failed:', err.message);
+    send({ type: 'error', error: err.message });
+  }
+  res.end();
 });
 
 // ── AI: Answer custom application question ──────────────────
@@ -1948,6 +2562,159 @@ Rules:
   }
 });
 
+// ── Levenshtein distance (for option matching) ───────────────
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]);
+    }
+  }
+  return dp[m][n];
+}
+
+function bestOptionMatch(llmAnswer, options) {
+  const normalized = llmAnswer.toLowerCase().trim();
+  let best = options[0];
+  let bestDist = Infinity;
+  for (const opt of options) {
+    const dist = levenshtein(normalized, opt.toLowerCase().trim());
+    if (dist < bestDist) { bestDist = dist; best = opt; }
+  }
+  return best;
+}
+
+function buildSectionContext(profile, profileSection) {
+  const skills = Array.isArray(profile.skills) ? profile.skills : [];
+  const workHistory = Array.isArray(profile.workHistory) ? profile.workHistory : [];
+  const education = Array.isArray(profile.education) ? profile.education : [];
+  const projects = Array.isArray(profile.projects) ? profile.projects : [];
+  const certifications = Array.isArray(profile.certifications) ? profile.certifications : [];
+  const languages = Array.isArray(profile.languages) ? profile.languages : [];
+
+  switch (profileSection) {
+    case 'personal_info':
+      return [
+        profile.name ? `Name: ${profile.name}` : '',
+        profile.email ? `Email: ${profile.email}` : '',
+        profile.phone ? `Phone: ${profile.phone}` : '',
+        profile.location ? `Location: ${profile.location}` : ''
+      ].filter(Boolean).join('\n');
+    case 'experience':
+      return [
+        profile.title ? `Current/target role: ${profile.title}` : '',
+        profile.experience ? `Experience level: ${profile.experience}` : '',
+        workHistory.length ? `Work history:\n${workHistory.map(w => `- ${w.title} at ${w.company} (${w.from}–${w.to})\n  ${w.description}`).join('\n')}` : ''
+      ].filter(Boolean).join('\n');
+    case 'skills':
+      return skills.length ? `Skills: ${skills.map(s => typeof s === 'string' ? s : `${s.name} (${s.level})`).join(', ')}` : '';
+    case 'education':
+      return education.length ? `Education:\n${education.map(e => `- ${e.degree} at ${e.institution} (${e.from}–${e.to})`).join('\n')}` : '';
+    case 'salary':
+      return profile.minSalary ? `Minimum salary expectation: ${profile.minSalary} PLN/month` : '';
+    case 'legal':
+      return [
+        profile.location ? `Location: ${profile.location}` : '',
+        'Work authorization: authorized to work in Poland'
+      ].filter(Boolean).join('\n');
+    case 'availability':
+      return profile.availability ? `Availability: ${profile.availability}` : 'Availability: immediate';
+    case 'languages':
+      return languages.length ? `Languages: ${languages.map(l => `${l.language} (${l.level})`).join(', ')}` : '';
+    case 'projects':
+      return projects.length ? `Projects:\n${projects.map(p => `- ${p.name} [${p.techStack}]: ${p.description}`).join('\n')}` : '';
+    case 'certifications':
+      return certifications.length ? `Certifications:\n${certifications.map(c => `- ${c.name} — ${c.issuer} (${c.date})`).join('\n')}` : '';
+    default:
+      return buildProfileContext(profile);
+  }
+}
+
+app.post('/api/answer-form-question', aiLimiter, async (req, res) => {
+  if (!anthropic) return res.status(503).json({ error: 'Requires ANTHROPIC_API_KEY', code: 'AI_UNAVAILABLE' });
+
+  const {
+    question, questionType = 'text', options, profileSection,
+    profile, jobDescription, error: fieldError, previousAnswer
+  } = req.body;
+
+  if (!question || typeof question !== 'string') {
+    return res.status(400).json({ error: 'Missing question', code: 'MISSING_QUESTION' });
+  }
+  if (!profile || typeof profile !== 'object') {
+    return res.status(400).json({ error: 'Missing profile', code: 'MISSING_PROFILE' });
+  }
+
+  // Check cache (only for non-fix requests)
+  if (!fieldError) {
+    const hash = hashQuestion(question, questionType, options);
+    const cached = lookupAnswerCache(hash);
+    if (cached) {
+      return res.json({ answer: cached.answer, confidence: cached.confidence, cached: true });
+    }
+  }
+
+  const profileContext = buildSectionContext(profile, profileSection);
+
+  let typeInstruction = '';
+  if (questionType === 'numeric') {
+    typeInstruction = 'Return ONLY a number (no units, no text).';
+  } else if (questionType === 'select' || questionType === 'radio') {
+    const optList = Array.isArray(options) && options.length ? options.join(' | ') : '';
+    typeInstruction = `Pick the single best option from: ${optList}. Return ONLY the exact option text.`;
+  } else if (questionType === 'checkbox') {
+    typeInstruction = 'Return ONLY true or false.';
+  } else if (questionType === 'date') {
+    typeInstruction = 'Return ONLY an ISO date string (YYYY-MM-DD).';
+  } else {
+    typeInstruction = 'Return a plain text answer. Maximum 140 characters.';
+  }
+
+  let userContent = `Candidate profile:\n${profileContext}`;
+  if (jobDescription) userContent += `\n\nJob description:\n${jobDescription.slice(0, 800)}`;
+  userContent += `\n\nQuestion: ${question}\n\n${typeInstruction}`;
+
+  if (fieldError && previousAnswer) {
+    userContent += `\n\nPrevious answer "${previousAnswer}" was rejected with error: "${fieldError}". Provide a corrected answer.`;
+  }
+
+  try {
+    const message = await anthropic.messages.create({
+      model: MODELS.fast,
+      max_tokens: 200,
+      temperature: 0.3,
+      system: 'You are filling a job application form on behalf of a candidate. Answer each question based strictly on the candidate\'s profile. Be concise and accurate.',
+      messages: [{ role: 'user', content: userContent }]
+    });
+
+    let answer = message.content[0].text.trim();
+
+    // For select/radio: snap to best option
+    if ((questionType === 'select' || questionType === 'radio') && Array.isArray(options) && options.length) {
+      answer = bestOptionMatch(answer, options);
+    }
+
+    // Confidence: high if answer is short/specific, lower for free text
+    const confidence = (questionType === 'numeric' || questionType === 'checkbox' || questionType === 'date')
+      ? 'high'
+      : answer.length < 50 ? 'high' : answer.length < 120 ? 'medium' : 'low';
+
+    // Cache result (only for non-fix requests)
+    if (!fieldError) {
+      const hash = hashQuestion(question, questionType, options);
+      storeAnswerCache(hash, answer, confidence, questionType);
+    }
+
+    res.json({ answer, confidence });
+  } catch (err) {
+    console.error('[AI] answer-form-question failed:', err.message);
+    res.status(500).json({ error: err.message, code: 'AI_ERROR' });
+  }
+});
+
 // ── Background CV+CL generation for queued items ────────────
 
 async function generateForQueuedItems() {
@@ -2029,7 +2796,7 @@ async function generateForQueuedItems() {
             await page.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
             const pdfBuffer = await page.pdf({
               format: 'A4',
-              margin: { top: '2cm', bottom: '2cm', left: '2.5cm', right: '2.5cm' },
+              margin: { top: '1.2cm', bottom: '1.2cm', left: '0cm', right: '0cm' },
               printBackground: true
             });
             const filename = `${item.jobId}.pdf`;
@@ -2061,19 +2828,30 @@ async function generateForQueuedItems() {
   }
 }
 
-// ── Browser for auto-apply ──────────────────────────────────
+// ── Browser for auto-apply (persistent profile per portal) ──
 
-let applyBrowser = null;
+const BROWSER_PROFILES_DIR = join(__dirname, 'data', 'browser-profiles');
+mkdirSync(BROWSER_PROFILES_DIR, { recursive: true });
 
-async function getBrowserForApply() {
-  if (applyBrowser && applyBrowser.isConnected()) return applyBrowser;
+const portalBrowsers = {}; // { portal: browser }
+
+async function getBrowserForPortal(portal) {
+  if (portalBrowsers[portal] && portalBrowsers[portal].isConnected()) {
+    return portalBrowsers[portal];
+  }
+  const profileDir = join(BROWSER_PROFILES_DIR, portal.replace(/[^a-z0-9.-]/gi, '_'));
+  mkdirSync(profileDir, { recursive: true });
   const pup = getPuppeteer();
-  applyBrowser = await pup.launch({
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
+  // Use visible browser — headless gets blocked by LinkedIn/Indeed authwalls
+  const browser = await pup.launch({
+    headless: false,
+    userDataDir: profileDir,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
+           '--window-size=1280,900', '--window-position=100,100']
   });
-  applyBrowser.on('disconnected', () => { applyBrowser = null; });
-  return applyBrowser;
+  browser.on('disconnected', () => { delete portalBrowsers[portal]; });
+  portalBrowsers[portal] = browser;
+  return browser;
 }
 
 // ── Register portal appliers ────────────────────────────────
@@ -2141,7 +2919,7 @@ app.post('/api/profile-sync/push', async (req, res) => {
     return res.status(400).json({ error: 'Missing portal, profile, or fields' });
   }
   try {
-    const result = await pushToPortal(portal, profile, fields, getCredentials, getBrowserForApply);
+    const result = await pushToPortal(portal, profile, fields, getCredentials, getBrowserForPortal);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2153,7 +2931,7 @@ app.post('/api/profile-sync/pull', async (req, res) => {
   const { portal } = req.body;
   if (!portal) return res.status(400).json({ error: 'Missing portal' });
   try {
-    let result = await pullFromPortal(portal, getCredentials, getBrowserForApply);
+    let result = await pullFromPortal(portal, getCredentials, getBrowserForPortal);
     // If raw text needs AI parsing, run it through the extraction prompt
     if (result.profile?._needsAIParsing && anthropic) {
       const rawText = result.profile._rawText;
@@ -2181,7 +2959,7 @@ app.post('/api/profile-sync/upload-cv', async (req, res) => {
   const { portal, pdfPath } = req.body;
   if (!portal || !pdfPath) return res.status(400).json({ error: 'Missing portal or pdfPath' });
   try {
-    const result = await uploadCVToPortal(portal, join(__dirname, pdfPath), getCredentials, getBrowserForApply);
+    const result = await uploadCVToPortal(portal, join(__dirname, pdfPath), getCredentials, getBrowserForPortal);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2195,7 +2973,7 @@ app.post('/api/profile-sync/push-all', async (req, res) => {
     return res.status(400).json({ error: 'Missing profile, fields, or portals' });
   }
   try {
-    const results = await pushToAll(portals, profile, fields, getCredentials, getBrowserForApply);
+    const results = await pushToAll(portals, profile, fields, getCredentials, getBrowserForPortal);
     res.json({ results });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2207,7 +2985,7 @@ app.post('/api/profile-sync/pull-all', async (req, res) => {
   const { portals, localProfile } = req.body;
   if (!portals?.length) return res.status(400).json({ error: 'Missing portals' });
   try {
-    const result = await pullFromAll(portals, localProfile || {}, getCredentials, getBrowserForApply);
+    const result = await pullFromAll(portals, localProfile || {}, getCredentials, getBrowserForPortal);
     // AI-parse any raw text results
     if (anthropic) {
       for (const pr of result.portalResults) {
@@ -2261,7 +3039,7 @@ app.post('/api/profile-sync/generate-and-upload-cv', async (req, res) => {
       await page.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
       const pdfBuffer = await page.pdf({
         format: 'A4',
-        margin: { top: '2cm', bottom: '2cm', left: '2.5cm', right: '2.5cm' },
+        margin: { top: '1.2cm', bottom: '1.2cm', left: '0cm', right: '0cm' },
         printBackground: true
       });
       const filename = `master-cv-${Date.now()}.pdf`;
@@ -2273,12 +3051,89 @@ app.post('/api/profile-sync/generate-and-upload-cv', async (req, res) => {
     }
 
     // Upload to all requested portals
-    const uploads = await uploadCVToAll(portals, pdfPath, getCredentials, getBrowserForApply);
+    const uploads = await uploadCVToAll(portals, pdfPath, getCredentials, getBrowserForPortal);
     res.json({ pdfPath: `data/cvs/${pdfPath.split(/[/\\]/).pop()}`, uploads });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ── Job staleness: expiry reason stamping & re-post detection ─
+function stampExpireReasonsAndDetectReposts() {
+  const dataPath = join(__dirname, 'data', 'jobs.json');
+  if (!existsSync(dataPath)) return;
+
+  let data;
+  try {
+    data = JSON.parse(readFileSync(dataPath, 'utf-8'));
+  } catch { return; }
+
+  const jobs = data.jobs || [];
+  const now = new Date();
+  let changed = false;
+
+  // Build a lookup: "normalizedTitle||company" -> [urls] for re-post detection
+  const titleCompanyUrls = {};
+  for (const job of jobs) {
+    const key = (job.title || '').toLowerCase().trim() + '||' + (job.company || '').toLowerCase().trim();
+    if (!titleCompanyUrls[key]) titleCompanyUrls[key] = [];
+    if (job.url && !titleCompanyUrls[key].includes(job.url)) {
+      titleCompanyUrls[key].push(job.url);
+    }
+  }
+
+  for (const job of jobs) {
+    // Track URL history for re-post detection
+    if (job.url) {
+      const key = (job.title || '').toLowerCase().trim() + '||' + (job.company || '').toLowerCase().trim();
+      const knownUrls = titleCompanyUrls[key] || [];
+      if (!job.urlHistory) job.urlHistory = [];
+      for (const u of knownUrls) {
+        if (!job.urlHistory.includes(u)) {
+          job.urlHistory.push(u);
+          changed = true;
+        }
+      }
+      // Mark as repost if same title+company has multiple distinct URLs
+      const isRepost = job.urlHistory.length > 1;
+      if (isRepost && !job.isRepost) {
+        job.isRepost = true;
+        changed = true;
+      }
+    }
+
+    // Stamp expireReason on newly expired jobs
+    if (job.status === 'expired' && !job.expireReason) {
+      if (job.expiresAt && new Date(job.expiresAt) < now) {
+        job.expireReason = 'portal_delisted';
+      } else if ((job.missedRuns || 0) >= 24) {
+        job.expireReason = `not_seen_${job.missedRuns}_runs`;
+      } else if (job.postedDate) {
+        const ageDays = (now - new Date(job.postedDate)) / (1000 * 60 * 60 * 24);
+        if (ageDays > 60) job.expireReason = 'age_60_days';
+      }
+      if (job.expireReason) {
+        job.expiredAt = job.expiredAt || now.toISOString();
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    try {
+      writeFileSync(dataPath, JSON.stringify(data, null, 2));
+    } catch (err) {
+      console.error('[staleness] Failed to write stamped jobs:', err.message);
+    }
+  }
+
+  // Alert: count saved/interested jobs that just got expireReason stamped
+  const USER_TRACKED = new Set(['interested', 'applied', 'interview']);
+  const alertCount = jobs.filter(j => USER_TRACKED.has(j.status) && j.expireReason).length;
+  if (alertCount > 0) {
+    console.log(`[staleness] ${alertCount} saved/interested job(s) have expired — check /api/jobs/expiry-alerts`);
+  }
+}
 
 // ── Auto-refresh scheduler ─────────────────────────────────────
 async function scheduledScrape() {
@@ -2293,6 +3148,7 @@ async function scheduledScrape() {
   try {
     const searchKeywords = loadSearchKeywords();
     await runScrape(null, searchKeywords.length ? { searchKeywords } : {});
+    stampExpireReasonsAndDetectReposts();
     console.log('[scheduler] Auto-scrape completed');
   } catch (err) {
     console.error('[scheduler] Auto-scrape failed:', err.message);
@@ -2327,4 +3183,10 @@ app.listen(PORT, () => {
 
   // Schedule recurring scrapes
   setInterval(scheduledScrape, SCRAPE_INTERVAL_MS);
+
+  // Process any queued webhooks on startup, then every 60s
+  processWebhookQueue().catch(err => console.error('[webhook-queue] Startup flush failed:', err.message));
+  setInterval(() => {
+    processWebhookQueue().catch(err => console.error('[webhook-queue] Scheduled flush failed:', err.message));
+  }, 60 * 1000);
 });

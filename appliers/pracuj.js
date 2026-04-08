@@ -10,20 +10,43 @@ export class PracujApplier extends BaseApplier {
 
   async setupPage(page) {
     await super.setupPage(page);
-    // Pracuj.pl uses Cloudflare — need extra handling
-    page.removeAllListeners('request');
-    await page.setRequestInterception(true);
-    page.on('request', req => {
-      const type = req.resourceType();
-      if (['image', 'font', 'media'].includes(type)) req.abort();
-      else req.continue();
-    });
+    // Don't block resources — Cloudflare challenge needs them to pass
   }
 
   getPortalHomeUrl() { return 'https://www.pracuj.pl/'; }
 
   async login(page) {
-    await this.loginViaCookies(page);
+    // 1. Try persistent profile with longer timeout for Cloudflare
+    try {
+      await page.goto('https://www.pracuj.pl/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await this.handleCloudflare(page);
+      await this.humanDelay(1000, 2000);
+      if (await this.isLoggedIn(page)) {
+        console.log(`[pracuj.pl] Logged in via persistent browser profile`);
+        return;
+      }
+      console.warn(`[pracuj.pl] Persistent profile not logged in, trying cookie injection`);
+    } catch (err) {
+      console.warn(`[pracuj.pl] Profile check failed: ${err.message}`);
+    }
+
+    // 2. Fall back to cookie injection
+    if (this.credentials?.cookies?.length) {
+      const expiry = new Date(this.credentials.cookiesExpiry || 0);
+      if (expiry > new Date()) {
+        const success = await this.loginWithCookies(page, this.credentials.cookies);
+        if (success) {
+          await this.handleCloudflare(page);
+          console.log(`[pracuj.pl] Logged in via injected cookies`);
+          return;
+        }
+      }
+    }
+
+    throw new ApplyError(
+      'No valid session for pracuj.pl. Click "Login" in Auto Apply settings to log in manually.',
+      { portal: this.portal, retryable: false, requiresHuman: true, errorType: 'auth' }
+    );
   }
 
   async handleCloudflare(page) {
@@ -45,10 +68,18 @@ export class PracujApplier extends BaseApplier {
       throw new ApplyError('No job URL provided', { portal: this.portal, retryable: false });
     }
 
+    // Pre-fetch via Firecrawl to bypass Cloudflare and pre-map form fields
+    const prefetch = await this.prefetchWithFirecrawl(jobUrl);
+    if (prefetch.success) {
+      queueItem._prefetchedFormFields = prefetch.formFields;
+      console.log(`[pracuj] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
+    }
+
     console.log(`[pracuj] Navigating to ${jobUrl}`);
-    await page.goto(jobUrl, { waitUntil: 'networkidle2', timeout: 25000 });
+    await page.goto(jobUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await this.handleCloudflare(page);
-    await this.humanDelay(1000, 2000);
+    // Wait for SPA content to load after Cloudflare passes
+    await this.humanDelay(3000, 5000);
     await this.dismissCookies(page);
 
     // Check job availability
@@ -133,6 +164,36 @@ export class PracujApplier extends BaseApplier {
       });
     });
     console.log('[pracuj] Consent checkboxes checked');
+
+    // Pracuj multi-step: click "Kontynuuj aplikowanie" if present (step 1 → step 2)
+    await this.humanDelay(1000, 2000);
+    const continued = await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const btn = btns.find(b => {
+        const text = (b.textContent || '').trim().toLowerCase();
+        return text.includes('kontynuuj') || text.includes('continue');
+      });
+      if (btn && !btn.disabled) { btn.click(); return true; }
+      return false;
+    });
+    if (continued) {
+      console.log('[pracuj] Clicked "Kontynuuj aplikowanie" — advancing to next step');
+      await this.humanDelay(2000, 3000);
+      // Check more consent checkboxes on step 2
+      await page.evaluate(() => {
+        document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+          if (!cb.checked) {
+            const label = cb.closest('label')?.textContent?.toLowerCase() || '';
+            const container = cb.closest('div')?.textContent?.toLowerCase() || '';
+            if (label.includes('zgadzam') || label.includes('wyrażam') || label.includes('consent') ||
+                container.includes('wymagane') || container.includes('required') ||
+                cb.hasAttribute('required')) {
+              cb.click();
+            }
+          }
+        });
+      });
+    }
   }
 
   async uploadCV(page, pdfPath) {
@@ -153,17 +214,27 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Submitting application...');
     await this.humanDelay(500, 1000);
 
+    // Check if "Kontynuuj aplikowanie" already submitted (we're on confirmation page)
+    const alreadyDone = await page.evaluate(() => {
+      const text = document.body?.innerText?.toLowerCase() || '';
+      return text.includes('pokaż więcej ofert') || text.includes('aplikacja została') ||
+             text.includes('twoje cv zostało') || text.includes('wysłano') ||
+             text.includes('dziękujemy');
+    });
+    if (alreadyDone) {
+      console.log('[pracuj] Application already submitted via "Kontynuuj aplikowanie"');
+      return;
+    }
+
     const submitted = await page.evaluate(() => {
-      const btns = Array.from(document.querySelectorAll('button'));
+      const btns = Array.from(document.querySelectorAll('button, input[type="submit"], a[role="button"]'));
       const submitBtn = btns.find(b => {
-        const text = (b.textContent || '').trim().toLowerCase();
+        const text = (b.textContent || b.value || '').trim().toLowerCase();
         return text.includes('wyślij') || text.includes('send') || text.includes('aplikuj') ||
-               text.includes('submit') || text.includes('zatwierdź');
+               text.includes('submit') || text.includes('zatwierdź') || text.includes('potwierdź') ||
+               text.includes('dalej') || text.includes('prześlij') || text.includes('kontynuuj');
       });
-      if (submitBtn && !submitBtn.disabled) {
-        submitBtn.click();
-        return true;
-      }
+      if (submitBtn && !submitBtn.disabled) { submitBtn.click(); return true; }
       return false;
     });
 
@@ -181,7 +252,7 @@ export class PracujApplier extends BaseApplier {
       const text = document.body?.innerText || '';
       if (text.includes('Aplikacja została wysłana') || text.includes('Twoje CV zostało') ||
           text.includes('Wysłano') || text.includes('Application sent') ||
-          text.includes('Dziękujemy')) {
+          text.includes('Dziękujemy') || text.includes('Pokaż więcej ofert')) {
         return 'submitted';
       }
       const errors = document.querySelectorAll('.error, .alert-danger, [role="alert"]');
