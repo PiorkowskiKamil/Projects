@@ -78,3 +78,55 @@ describe('Generator Agent', () => {
     expect(result.tailoringNotes).toBeNull();
   });
 });
+
+describe('Critic Agent', () => {
+  let mockCreate;
+  let runCritic;
+
+  const RATING_JSON = JSON.stringify({
+    overall: 6.5,
+    scores: { relevanceOptimization: 7, contentQuality: 6, calibration: 6, atsCoverage: 7, ruleCompliance: 6 },
+    rule_violations: [{ rule: '2-bullet max', location: 'ENGINEER role', current: '3 bullets', fix: 'Remove weakest bullet' }],
+    inflation_flags: [],
+    missed_keywords: [{ keyword: 'PyTorch', in_body: false, suggestion: 'Add to skills bullet' }],
+    verdict: 'Solid but over-bulleted and missing key skill.'
+  });
+
+  beforeEach(async () => {
+    mockCreate = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: RATING_JSON }],
+      stop_reason: 'end_turn'
+    });
+    const mod = await import('../agents/critic-agent.js');
+    runCritic = mod.runCritic;
+  });
+
+  test('returns structured rating with overall score and structuredFixes', async () => {
+    const anthropic = { messages: { create: mockCreate } };
+    const result = await runCritic({
+      anthropic,
+      cvText: 'CV TEXT HERE',
+      jobContext: 'Title: ML Engineer',
+      profileContext: 'Name: John',
+      model: 'claude-sonnet-4-6'
+    });
+    expect(result.overall).toBe(6.5);
+    expect(result.structuredFixes.rule_violations).toHaveLength(1);
+    expect(result.structuredFixes.missed_keywords).toHaveLength(1);
+  });
+
+  test('falls back gracefully when response is not valid JSON', async () => {
+    mockCreate.mockResolvedValueOnce({
+      content: [{ type: 'text', text: 'Not JSON. The CV is decent but could be improved.' }],
+      stop_reason: 'end_turn'
+    });
+    const anthropic = { messages: { create: mockCreate } };
+    const result = await runCritic({
+      anthropic, cvText: 'CV', jobContext: 'Job', profileContext: 'Profile',
+      model: 'claude-sonnet-4-6'
+    });
+    expect(result.overall).toBe(5); // default fallback
+    expect(result.structuredFixes.rule_violations).toEqual([]);
+    expect(result.verdict).toContain('decent');
+  });
+});
