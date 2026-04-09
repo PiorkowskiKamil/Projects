@@ -14,6 +14,7 @@ import puppeteerExtra from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape, addScrapeSSEClient } from './scrape.js';
+import { runCVTeam } from './agents/cv-team.js';
 import {
   loadQueue, saveQueue, addToQueue, updateQueueItem, removeFromQueue,
   approveItem, rejectItem, canApplyToday, getLog,
@@ -2258,84 +2259,23 @@ app.post('/api/generate-cv-refined', aiLimiter, async (req, res) => {
   const profileContext = buildProfileContext(profile);
 
   let cvText, tailoringNotes, filenameSuggestion;
-  let previousCvText = null;
   const ratings = [];
 
   try {
-    for (let i = 0; i < maxIter; i++) {
-      send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'generating' });
+    const result = await runCVTeam({
+      anthropic,
+      profile,
+      job,
+      language,
+      maxIterations: maxIter,
+      model: MODELS.smart,
+      onProgress: send
+    });
 
-      let userContent;
-      if (i === 0 || ratings.length === 0) {
-        // Iteration 1: generate from scratch
-        userContent = `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`;
-      } else {
-        // Iteration 2+: correction-injection — apply only the specific fixes
-        const lastRating = ratings[ratings.length - 1];
-        const sf = lastRating.structuredFixes;
-        const hasStructuredFixes = sf &&
-          (sf.rule_violations?.length > 0 || sf.inflation_flags?.length > 0 || sf.missed_keywords?.length > 0);
-
-        let fixesBlock;
-        if (hasStructuredFixes) {
-          fixesBlock = `<fixes>\n${JSON.stringify(sf, null, 2)}\n</fixes>`;
-        } else {
-          // Fallback to prose improvements when structured fixes are empty
-          fixesBlock = `<improvements>\n${lastRating.improvements || lastRating.verdict || 'Improve overall quality, calibration, and ATS keyword coverage.'}\n</improvements>`;
-        }
-
-        userContent = `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>\n\n` +
-          `<previous_cv>\n${previousCvText}\n</previous_cv>\n\n` +
-          `${fixesBlock}\n\n` +
-          `Apply ONLY these specific fixes to the previous CV. Do not regenerate from scratch. Do not change anything that was not flagged. Output the corrected CV in the same format.`;
-      }
-
-      // Use full generation prompt for iter 1, correction prompt for iter 2+
-      const systemPrompt = (i === 0 || ratings.length === 0)
-        ? buildCVSystemPrompt(language)
-        : CV_CORRECTION_PROMPT;
-
-      const message = await anthropic.messages.create({
-        model: MODELS.smart,
-        max_tokens: 4000,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userContent }]
-      });
-
-      const parsed = parseCVOutput(message.content[0].text);
-      previousCvText = cvText || null;
-      cvText = parsed.cvText;
-      tailoringNotes = parsed.tailoringNotes;
-      filenameSuggestion = parsed.filenameSuggestion;
-
-      send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'rating' });
-      const rating = await rateCVText(cvText, jobContext, profileContext);
-      ratings.push(rating);
-      send({ type: 'rating', iteration: i + 1, overall: rating.overall, scores: rating.scores, verdict: rating.verdict });
-
-      // Regression gate: if any criterion dropped >0.5 AND overall didn't improve, revert
-      if (ratings.length >= 2 && previousCvText) {
-        const prev = ratings[ratings.length - 2];
-        const curr = ratings[ratings.length - 1];
-        const regressed = Object.keys(curr.scores).filter(k =>
-          (prev.scores[k] || 5) - (curr.scores[k] || 5) > 0.5
-        );
-        if (regressed.length >= 2 && curr.overall < prev.overall) {
-          console.log(`[AI] Regression detected in ${regressed.join(', ')} — reverting to previous iteration`);
-          cvText = previousCvText;
-          ratings.pop();
-          send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'regression_reverted', regressed });
-          break;
-        }
-      }
-
-      // Early stop if score is already good
-      if (rating.overall >= 7.5 && i < maxIter - 1) {
-        console.log(`[AI] CV scored ${rating.overall}/10 — early stop at iteration ${i + 1}`);
-        send({ type: 'progress', iteration: i + 1, total: maxIter, phase: 'early_stop' });
-        break;
-      }
-    }
+    cvText = result.cvText;
+    tailoringNotes = result.tailoringNotes;
+    filenameSuggestion = result.filenameSuggestion;
+    ratings.push(...result.ratings);
 
     send({ type: 'progress', phase: 'pdf' });
     const pdf = await generatePDF(cvText, profile, template, jobId);
