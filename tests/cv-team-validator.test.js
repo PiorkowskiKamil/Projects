@@ -51,6 +51,37 @@ test('detects markdown leak', () => {
   expect(r.violations.some(v => v.rule === 'markdown_leak')).toBe(true);
 });
 
+test('detects production-ready as forbidden phrase', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Built a production-ready feature pipeline reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.passed).toBe(false);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('production-ready'))).toBe(true);
+});
+
+test('detects cloud-deployed as forbidden phrase', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Built and cloud-deployed a feature pipeline reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.passed).toBe(false);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('cloud-deployed'))).toBe(true);
+});
+
+test('detects collaboration_inflation for "collaborated with"', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Collaborated with backend teams to reduce latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.passed).toBe(false);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(true);
+});
+
+test('does not flag solo-accurate phrasing as collaboration inflation', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Built a feature pipeline as sole developer, reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(false);
+});
+
 test('returns all violations, not just first', () => {
   const cv = `PROFESSIONAL SUMMARY
 Only one line.
