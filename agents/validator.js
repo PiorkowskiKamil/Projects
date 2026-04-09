@@ -90,6 +90,16 @@ export function validateCV(cvText) {
       }
     }
 
+    // Solo-developer collaboration inflation
+    if (/collaborated with\b/i.test(trimmed)) {
+      violations.push({
+        rule: 'collaboration_inflation',
+        location: `Line ${i + 1}: "${trimmed.slice(0, 60)}"`,
+        detail: 'Claims team collaboration — verify candidate was not a solo developer',
+        fix: 'Replace with solo-accurate phrasing: "Built [feature] as sole developer" or remove claim.'
+      });
+    }
+
     // Markdown leak
     if (/\*\*|__|#{2,}|\*[^*]/.test(trimmed)) {
       violations.push({
