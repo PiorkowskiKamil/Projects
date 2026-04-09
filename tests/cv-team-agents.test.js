@@ -130,3 +130,62 @@ describe('Critic Agent', () => {
     expect(result.verdict).toContain('decent');
   });
 });
+
+describe('Editor Agent', () => {
+  let mockCreate;
+  let runEditor;
+
+  beforeEach(async () => {
+    mockCreate = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: `## A. Role-targeted CV\nFIXED CV TEXT\n\n## B. Tailoring notes\nNotes.\n\n## C. Filename suggestion\nFile.md` }],
+      stop_reason: 'end_turn'
+    });
+    const mod = await import('../agents/editor-agent.js');
+    runEditor = mod.runEditor;
+  });
+
+  test('builds user content with previous_cv and fixes blocks', async () => {
+    const anthropic = { messages: { create: mockCreate } };
+    await runEditor({
+      anthropic,
+      previousCvText: 'OLD CV',
+      profileContext: 'Profile',
+      jobContext: 'Job',
+      structuredFixes: { rule_violations: [{ rule: 'test', fix: 'Do X' }], inflation_flags: [], missed_keywords: [] },
+      prose: '',
+      model: 'claude-sonnet-4-6'
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.messages[0].content).toContain('<previous_cv>');
+    expect(call.messages[0].content).toContain('<fixes>');
+  });
+
+  test('uses improvements block when structuredFixes is empty', async () => {
+    const anthropic = { messages: { create: mockCreate } };
+    await runEditor({
+      anthropic,
+      previousCvText: 'OLD CV',
+      profileContext: 'Profile',
+      jobContext: 'Job',
+      structuredFixes: { rule_violations: [], inflation_flags: [], missed_keywords: [] },
+      prose: 'The summary could be stronger.',
+      model: 'claude-sonnet-4-6'
+    });
+    const call = mockCreate.mock.calls[0][0];
+    expect(call.messages[0].content).toContain('<improvements>');
+  });
+
+  test('returns parsed cvText', async () => {
+    const anthropic = { messages: { create: mockCreate } };
+    const result = await runEditor({
+      anthropic,
+      previousCvText: 'OLD CV',
+      profileContext: 'Profile',
+      jobContext: 'Job',
+      structuredFixes: { rule_violations: [], inflation_flags: [], missed_keywords: [] },
+      prose: '',
+      model: 'claude-sonnet-4-6'
+    });
+    expect(result.cvText).toBe('FIXED CV TEXT');
+  });
+});
