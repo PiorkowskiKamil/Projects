@@ -1,8 +1,9 @@
 // agents/validator.js
 
 const FORBIDDEN_PHRASES = [
-  'production-grade', 'production-quality', 'architected',
-  'founding engineer', 'end-to-end ownership', 'agentic'
+  'production-grade', 'production-quality', 'production-ready',
+  'architected', 'founding engineer', 'end-to-end ownership',
+  'agentic', 'cloud-deployed', 'cloud-hosted'
 ];
 
 export function validateCV(cvText) {
