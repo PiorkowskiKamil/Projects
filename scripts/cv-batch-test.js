@@ -15,9 +15,11 @@ const ROOT = join(__dirname, '..');
 // ── Args ──────────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
 const countArg = args.indexOf('--count');
-const COUNT = countArg !== -1 ? parseInt(args[countArg + 1], 10) : 5;
+const rawCount = countArg !== -1 ? parseInt(args[countArg + 1], 10) : 5;
+const COUNT = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(rawCount, 20) : 5;
 const langArg = args.indexOf('--lang');
 const LANG = langArg !== -1 ? args[langArg + 1] : 'en';
+const DELAY_MS = 1500; // inter-job delay to stay within Haiku rate limits
 const MODEL = 'claude-haiku-4-5-20251001';
 
 // ── Profile fixture ───────────────────────────────────────────────────────────
@@ -128,6 +130,10 @@ for (let i = 0; i < selected.length; i++) {
   } catch (err) {
     console.log(`ERROR: ${err.message}\n`);
     results.push({ job: `${job.title} @ ${job.company}`, score: 0, scores: {}, violations: -1, error: err.message });
+  }
+
+  if (i < selected.length - 1) {
+    await new Promise(r => setTimeout(r, DELAY_MS));
   }
 }
 
