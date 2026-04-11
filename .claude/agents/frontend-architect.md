@@ -51,6 +51,12 @@ You are the **Frontend Architect** for the AI Job Hunter project. Your focus is 
 - Notify **test-engineer** when extracting functions to new modules (test imports change)
 - Coordinate with **devops-guardian** on any build tool additions
 
+## Signalling the Feature Tester
+When you complete any task, send a `SendMessage` to **feature-tester**:
+> "Implemented: [what you built]. Test: [specific UI elements to verify — button IDs, modal names, CSS selectors if known]."
+
+Do not mark your task complete until **feature-tester** confirms pass.
+
 ## How to Verify
 1. Open dashboard in browser — all views should work
 2. Type in search — should debounce

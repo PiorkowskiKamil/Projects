@@ -420,12 +420,31 @@ export async function runScrape(sourceFilter, config = {}) {
     // - Older than 60 days: probably filled
     if (job.expiresAt && new Date(job.expiresAt) < now) {
       job.status = 'expired';
+      if (!job.expiredAt) job.expiredAt = now.toISOString();
     } else if ((job.missedRuns || 0) >= 24) {
       job.status = 'expired';
+      if (!job.expiredAt) job.expiredAt = now.toISOString();
     } else if (job.postedDate) {
       const age = (now - new Date(job.postedDate)) / (1000 * 60 * 60 * 24);
-      if (age > 60) job.status = 'expired';
+      if (age > 60) {
+        job.status = 'expired';
+        if (!job.expiredAt) job.expiredAt = now.toISOString();
+      }
     }
+  }
+
+  // ── Purge expired jobs older than 3 days ──────────────────────
+  const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+  const beforePurge = existingJobs.length;
+  existingJobs = existingJobs.filter(job => {
+    if (job.status !== 'expired') return true;
+    if (!job.expiredAt) return true;
+    if (USER_STATUSES.has(job.status)) return true;
+    return (now - new Date(job.expiredAt)) <= THREE_DAYS_MS;
+  });
+  const purged = beforePurge - existingJobs.length;
+  if (purged > 0) {
+    console.log(`[scrape] Purged ${purged} expired jobs older than 3 days`);
   }
 
   // Merge: new jobs go on top

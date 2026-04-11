@@ -8,9 +8,11 @@ export class PracujApplier extends BaseApplier {
     this.portalDomain = 'pracuj.pl';
   }
 
+  // Cloudflare challenge requires scripts and images to load — don't block anything.
+  blockedResourceTypes() { return []; }
+
   async setupPage(page) {
     await super.setupPage(page);
-    // Don't block resources — Cloudflare challenge needs them to pass
   }
 
   getPortalHomeUrl() { return 'https://www.pracuj.pl/'; }
@@ -68,12 +70,8 @@ export class PracujApplier extends BaseApplier {
       throw new ApplyError('No job URL provided', { portal: this.portal, retryable: false });
     }
 
-    // Pre-fetch via Firecrawl to bypass Cloudflare and pre-map form fields
-    const prefetch = await this.prefetchWithFirecrawl(jobUrl);
-    if (prefetch.success) {
-      queueItem._prefetchedFormFields = prefetch.formFields;
-      console.log(`[pracuj] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
-    }
+    // Note: Firecrawl pre-fetch is done by the base apply() before navigateToJob is called.
+    // No need to repeat it here.
 
     console.log(`[pracuj] Navigating to ${jobUrl}`);
     await page.goto(jobUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -96,6 +94,20 @@ export class PracujApplier extends BaseApplier {
   }
 
   async fillApplication(page, queueItem) {
+    // Wait for Aplikuj button to appear (SPA loads it asynchronously)
+    try {
+      await page.waitForFunction(() => {
+        const btns = Array.from(document.querySelectorAll('button, a'));
+        return btns.some(b => {
+          const text = (b.textContent || '').trim().toLowerCase();
+          return text.includes('aplikuj') || text.includes('apply') ||
+                 text.includes('wyślij cv') || text.includes('send cv');
+        });
+      }, { timeout: 8000 });
+    } catch {
+      console.warn('[pracuj] Apply button did not appear within 8s');
+    }
+
     // Click "Aplikuj" button
     const applyClicked = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button, a'));
@@ -121,6 +133,15 @@ export class PracujApplier extends BaseApplier {
     }
 
     await this.humanDelay(2000, 3000);
+
+    // Detect CAPTCHA before filling form fields
+    const captcha = await this.detectCaptcha(page);
+    if (captcha.type !== 'none' && captcha.requiresHuman) {
+      await this.screenshotOnError(page, `captcha-pracuj-${captcha.type}`);
+      throw new ApplyError(`CAPTCHA detected (${captcha.type}) — requires manual intervention`, {
+        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'captcha'
+      });
+    }
 
     // Check if we're redirected to login
     if (page.url().includes('login')) {

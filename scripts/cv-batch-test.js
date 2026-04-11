@@ -3,7 +3,7 @@
 // Generates CVs for N jobs from data/mock-jobs.json, prints a score table,
 // saves CVs to data/cv-batch-test/
 
-import { readFileSync, mkdirSync, writeFileSync } from 'fs';
+import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import Anthropic from '@anthropic-ai/sdk';
@@ -19,8 +19,25 @@ const rawCount = countArg !== -1 ? parseInt(args[countArg + 1], 10) : 5;
 const COUNT = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(rawCount, 20) : 5;
 const langArg = args.indexOf('--lang');
 const LANG = langArg !== -1 ? args[langArg + 1] : 'en';
+const UPDATE_BASELINE = args.includes('--update-baseline');
 const DELAY_MS = 1500; // inter-job delay to stay within Haiku rate limits
 const MODEL = 'claude-haiku-4-5-20251001';
+
+// ── Quality thresholds ────────────────────────────────────────────────────────
+const OVERALL_THRESHOLD = 6.0;
+const CATEGORY_THRESHOLDS = {
+  relevanceOptimization: 5.5,
+  contentQuality: 5.5,
+  calibration: 6.0,
+  atsCoverage: 5.5,
+  ruleCompliance: 7.0,
+};
+
+// ── Baseline ──────────────────────────────────────────────────────────────────
+const BASELINE_PATH = join(ROOT, 'data/cv-quality-baseline.json');
+const baseline = existsSync(BASELINE_PATH)
+  ? JSON.parse(readFileSync(BASELINE_PATH, 'utf-8'))
+  : null;
 
 // ── Profile fixture ───────────────────────────────────────────────────────────
 const PROFILE = {
@@ -142,30 +159,66 @@ console.log('─'.repeat(80));
 console.log('SUMMARY\n');
 
 const scored = results.filter(r => !r.error);
-const avg = scored.length
-  ? (scored.reduce((s, r) => s + r.score, 0) / scored.length).toFixed(2)
-  : 'N/A';
-const failed = results.filter(r => r.score < 6.0);
+const avgNum = scored.length
+  ? scored.reduce((s, r) => s + r.score, 0) / scored.length
+  : null;
+const avg = avgNum !== null ? avgNum.toFixed(2) : 'N/A';
+const failed = results.filter(r => r.score < OVERALL_THRESHOLD);
+
+const baselineNote = baseline
+  ? `baseline (${baseline.savedAt.slice(0, 10)}): ${baseline.overall.toFixed(2)}`
+  : 'no baseline saved';
 
 console.log(`Jobs run  : ${results.length}`);
 console.log(`Errors    : ${results.length - scored.length}`);
-console.log(`Avg score : ${avg}  (v3 baseline: 6.40)`);
-console.log(`Below 6.0 : ${failed.length}`);
+console.log(`Avg score : ${avg}  (${baselineNote})`);
+console.log(`Below ${OVERALL_THRESHOLD} : ${failed.length}`);
 
 if (failed.length) {
-  console.log('\nFailed CVs (score < 6.0):');
+  console.log(`\nFailed CVs (score < ${OVERALL_THRESHOLD}):`);
   failed.forEach(r => console.log(`  - ${r.job} → ${r.score.toFixed(1)}`));
 }
 
 const catKeys = ['relevanceOptimization', 'contentQuality', 'calibration', 'atsCoverage', 'ruleCompliance'];
+const catAvgs = {};
 if (scored.length) {
   console.log('\nCategory averages:');
   for (const key of catKeys) {
     const vals = scored.map(r => r.scores[key]).filter(v => typeof v === 'number');
-    const catAvg = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2) : 'N/A';
-    console.log(`  ${key.padEnd(24)}: ${catAvg}`);
+    const catAvgNum = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    catAvgs[key] = catAvgNum;
+    const catAvg = catAvgNum !== null ? catAvgNum.toFixed(2) : 'N/A';
+    const thresholdNote = `(min ${CATEGORY_THRESHOLDS[key].toFixed(1)})`;
+    const regressNote =
+      baseline?.categories?.[key] != null && catAvgNum !== null &&
+      catAvgNum < baseline.categories[key] - 0.5
+        ? ` ⚠ REGRESSION (was ${baseline.categories[key].toFixed(2)})`
+        : '';
+    console.log(`  ${key.padEnd(24)}: ${catAvg}  ${thresholdNote}${regressNote}`);
   }
 }
 
+const catFailures = catKeys.filter(key => {
+  const val = catAvgs[key];
+  return val !== null && val < CATEGORY_THRESHOLDS[key];
+});
+
+if (catFailures.length) {
+  console.log('\nCategory threshold failures:');
+  catFailures.forEach(key =>
+    console.log(`  - ${key}: ${catAvgs[key].toFixed(2)} < min ${CATEGORY_THRESHOLDS[key].toFixed(1)}`)
+  );
+}
+
+if (UPDATE_BASELINE && scored.length && avgNum !== null) {
+  const baselineData = {
+    savedAt: new Date().toISOString(),
+    overall: avgNum,
+    categories: Object.fromEntries(catKeys.map(k => [k, catAvgs[k]]))
+  };
+  writeFileSync(BASELINE_PATH, JSON.stringify(baselineData, null, 2));
+  console.log(`\nBaseline saved → ${BASELINE_PATH}`);
+}
+
 console.log(`\nCVs saved to: data/cv-batch-test/`);
-process.exit(failed.length > 0 ? 1 : 0);
+process.exit(failed.length > 0 || catFailures.length > 0 ? 1 : 0);

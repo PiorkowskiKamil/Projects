@@ -12,6 +12,7 @@ import crypto from 'crypto';
 import * as cheerio from 'cheerio';
 import puppeteerExtra from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import './polyfills.js';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape, addScrapeSSEClient } from './scrape.js';
 import { runCVTeam } from './agents/cv-team.js';
@@ -1576,10 +1577,10 @@ app.post('/api/extract-profile', aiLimiter, async (req, res) => {
 
 app.get('/api/credentials/status', (req, res) => {
   if (!MASTER_PASSWORD) {
-    return res.json({ enabled: false, portals: [] });
+    return res.json({ enabled: false, portals: [], verified: {} });
   }
   const portals = credentialCache ? Object.keys(credentialCache) : [];
-  res.json({ enabled: true, portals });
+  res.json({ enabled: true, portals, verified: verifyResults });
 });
 
 app.put('/api/credentials', generalLimiter, (req, res) => {
@@ -1721,6 +1722,74 @@ app.post('/api/session/capture', generalLimiter, async (req, res) => {
   }
 });
 
+// ── Verify portal session (headless check) ───────────────────
+const PORTAL_HOME_URLS = {
+  linkedin: 'https://www.linkedin.com/feed/',
+  'pracuj.pl': 'https://www.pracuj.pl/',
+  'justjoin.it': 'https://justjoin.it/',
+  rocketjobs: 'https://rocketjobs.pl/',
+  nofluffjobs: 'https://nofluffjobs.com/',
+  indeed: 'https://www.indeed.com/',
+  bulldogjob: 'https://bulldogjob.pl/'
+};
+
+const verifyResults = {}; // { portal: { ok, checkedAt, error } }
+
+app.post('/api/credentials/:portal/verify', generalLimiter, async (req, res) => {
+  const { portal } = req.params;
+  if (!PORTAL_HOME_URLS[portal]) {
+    return res.status(400).json({ error: 'Unknown portal', code: 'BAD_REQUEST' });
+  }
+  const homeUrl = PORTAL_HOME_URLS[portal];
+  let browser, page;
+  try {
+    browser = await getBrowserForPortal(portal);
+    page = await browser.newPage();
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+
+    // Inject stored cookies if available
+    const creds = credentialCache?.[portal];
+    if (creds?.cookies?.length) {
+      const expiry = new Date(creds.cookiesExpiry || 0);
+      if (expiry > new Date()) {
+        try { await page.setCookie(...creds.cookies); } catch {}
+      }
+    }
+
+    await page.goto(homeUrl, { waitUntil: 'networkidle2', timeout: 15000 });
+    await new Promise(r => setTimeout(r, 1500));
+
+    const url = page.url().toLowerCase();
+    const loggedIn = !url.includes('login') && !url.includes('signin') &&
+                     !url.includes('authwall') && !url.includes('checkpoint') &&
+                     !url.includes('account/login') && url !== homeUrl.toLowerCase().replace(/\/$/, '') + '/';
+
+    // Fallback: check for user-nav elements
+    const hasUserElement = await page.evaluate(() => {
+      return !!(
+        document.querySelector('[data-test="user-avatar"], .user-avatar, .nav-user, .user-menu, ' +
+          '.profile-picture, [aria-label="profile"], .account-link, .logged-in, ' +
+          '.user-dropdown, [class*="userAvatar"], [class*="user-name"]')
+      );
+    }).catch(() => false);
+
+    const ok = loggedIn || hasUserElement;
+    verifyResults[portal] = { ok, checkedAt: new Date().toISOString(), error: ok ? null : 'Not logged in' };
+    console.log(`[verify] ${portal}: ${ok ? 'OK' : 'NOT LOGGED IN'}`);
+    res.json({ portal, ok, checkedAt: verifyResults[portal].checkedAt });
+  } catch (err) {
+    verifyResults[portal] = { ok: false, checkedAt: new Date().toISOString(), error: err.message };
+    console.error(`[verify] ${portal} error:`, err.message);
+    res.json({ portal, ok: false, error: err.message, checkedAt: verifyResults[portal].checkedAt });
+  } finally {
+    if (page) try { await page.close(); } catch {}
+  }
+});
+
+app.get('/api/credentials/verify-status', (req, res) => {
+  res.json(verifyResults);
+});
+
 app.get('/api/session/status', (req, res) => {
   const status = {};
   const portals = Object.keys(LOGIN_URLS).filter(k => LOGIN_URLS[k]);
@@ -1793,6 +1862,97 @@ app.delete('/api/apply-queue/:jobId', generalLimiter, (req, res) => {
   res.json({ removed: true });
 });
 
+// ── One-click: generate tailored CV+CL then queue+apply ──────
+app.post('/api/apply-one', aiLimiter, async (req, res) => {
+  if (!anthropic) {
+    return res.status(503).json({ error: 'AI features require ANTHROPIC_API_KEY', code: 'AI_UNAVAILABLE' });
+  }
+  const { jobId, profile, language = 'en' } = req.body;
+  if (!jobId || !profile) {
+    return res.status(400).json({ error: 'jobId and profile are required', code: 'BAD_REQUEST' });
+  }
+
+  const jobsPath = join(__dirname, 'data', 'jobs.json');
+  let jobData = null;
+  if (existsSync(jobsPath)) {
+    const allJobs = JSON.parse(readFileSync(jobsPath, 'utf-8'));
+    jobData = (allJobs.jobs || []).find(j => j.id === jobId);
+  }
+  if (!jobData) {
+    return res.status(404).json({ error: 'Job not found', code: 'NOT_FOUND' });
+  }
+
+  addToQueue(jobId, {
+    jobTitle: jobData.title,
+    jobCompany: jobData.company,
+    jobUrl: jobData.url,
+    source: jobData.source,
+    profile,
+  }, jobData.matchScore || 0);
+  updateQueueItem(jobId, { state: 'generating' });
+
+  // Fire-and-forget: generate CV+CL, auto-approve, then apply
+  (async () => {
+    try {
+      // 1. Tailored CV via runCVTeam
+      const cvResult = await runCVTeam({
+        anthropic, profile, job: jobData, language,
+        maxIterations: 1, model: MODELS.fast, onProgress: () => {}
+      });
+      const cvText = cvResult.cvText || '';
+
+      // 2. PDF
+      let cvPdfPath = null;
+      const pup = getPuppeteer();
+      let browser;
+      try {
+        browser = await pup.launch({
+          headless: 'new',
+          args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
+        });
+        const pdfPage = await browser.newPage();
+        await pdfPage.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
+        const pdfBuffer = await pdfPage.pdf({
+          format: 'A4',
+          margin: { top: '1.2cm', bottom: '1.2cm', left: '0cm', right: '0cm' },
+          printBackground: true
+        });
+        const filename = `${jobId}.pdf`;
+        writeFileSync(join(CVS_DIR, filename), pdfBuffer);
+        cvPdfPath = `data/cvs/${filename}`;
+      } finally {
+        if (browser) try { await browser.close(); } catch {}
+      }
+
+      // 3. Cover letter
+      let coverLetter = null;
+      try {
+        const clMsg = await anthropic.messages.create({
+          model: MODELS.fast,
+          max_tokens: 1500,
+          system: `You are a career advisor writing cover letters for the Warsaw tech market. Write a compelling 3-4 paragraph cover letter.\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+          messages: [{ role: 'user', content: `Write a cover letter:\n\n<candidate>\n${buildProfileContext(profile)}\n</candidate>\n\n<job>\n${buildJobContext(jobData)}\n</job>` }]
+        });
+        coverLetter = clMsg.content[0].text;
+      } catch (err) {
+        console.error(`[apply-one] CL generation failed for ${jobId}:`, err.message);
+      }
+
+      // 4. Mark ready, auto-approve, trigger processing
+      updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, coverLetter });
+      approveItem(jobId);
+      processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun: false })
+        .catch(err => console.error('[apply-one] Process failed:', err.message));
+
+    } catch (err) {
+      console.error(`[apply-one] Failed for ${jobId}:`, err.message);
+      updateQueueItem(jobId, { state: 'failed', error: err.message });
+    }
+  })();
+
+  res.json({ status: 'generating', jobId });
+});
+
 app.get('/api/apply-queue/settings', (req, res) => {
   const data = loadQueue();
   res.json(data.settings || { minScore: 80, dailyCap: 10, autoQueue: true });
@@ -1832,11 +1992,12 @@ app.post('/api/apply-queue/process', generalLimiter, async (req, res) => {
     return res.status(409).json({ error: 'Apply queue is already being processed', code: 'PROCESSING_IN_PROGRESS' });
   }
   const dryRun = req.body?.dryRun === true;
+  const testMode = req.body?.testMode === true;
   // Don't await — let it run in background
-  processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun }).catch(err =>
+  processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun, testMode }).catch(err =>
     console.error('[auto-apply] Process failed:', err.message)
   );
-  res.json({ status: 'started', dryRun });
+  res.json({ status: 'started', dryRun, testMode });
 });
 
 app.get('/api/apply-log', (req, res) => {

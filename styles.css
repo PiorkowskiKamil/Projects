@@ -398,6 +398,46 @@ header {
   color: var(--text-dim);
 }
 
+.salary-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.salary-range-input {
+  width: 80px;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  -moz-appearance: textfield;
+}
+
+.salary-range-input::-webkit-outer-spin-button,
+.salary-range-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+
+.salary-range-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.salary-range-sep {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+mark.search-highlight {
+  background: rgba(255, 173, 58, 0.35);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 /* Old tabs — hidden, replaced by sidebar */
 .tabs { display: none; }
 
@@ -1167,6 +1207,35 @@ tbody td {
   white-space: pre-wrap;
 }
 
+.cv-tailoring-notes {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.cv-tailoring-notes summary {
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cv-tailoring-notes summary:hover {
+  background: var(--bg-highest);
+}
+
+.cv-notes-content {
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  color: var(--text-secondary);
+}
+
 .cover-letter-actions {
   display: flex;
   gap: 8px;
@@ -1198,6 +1267,37 @@ tbody td {
   white-space: pre-wrap;
   font-family: inherit;
   margin: 0;
+}
+
+.tailoring-notes {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+}
+
+.tailoring-notes summary {
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  user-select: none;
+}
+
+.tailoring-notes summary:hover {
+  color: var(--accent);
+}
+
+.tailoring-notes pre {
+  padding: 10px 12px;
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+  background: var(--bg-card);
 }
 
 /* ── AI Generation ──────────────────────────────────────────── */
@@ -2132,6 +2232,18 @@ tbody td {
   border-radius: 4px;
 }
 
+/* ── Send CV button (modal) ────────────────────────────────── */
+.modal-send-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 8px;
+}
+.send-cv-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* ── Company action buttons (modal) ───────────────────────── */
 .modal-company-actions {
   display: flex;
@@ -2417,6 +2529,36 @@ tbody td {
 }
 
 /* Session rows */
+.credential-row {
+  display: flex; align-items: center; gap: 8px; padding: 10px 0;
+  border-bottom: 1px solid var(--border, #334155);
+  flex-wrap: wrap;
+}
+.credential-row:last-child { border-bottom: none; }
+.cred-portal-name { font-weight: 600; font-size: 0.9rem; min-width: 90px; }
+.cred-saved-indicator { font-size: 12px; font-weight: 600; min-width: 40px; }
+.cred-email, .cred-password {
+  padding: 5px 10px; border: 1px solid var(--border, #334155);
+  border-radius: 6px; background: var(--input-bg, #1e293b); color: var(--text, #e2e8f0);
+  font-size: 0.82rem; width: 150px;
+}
+.cred-email:focus, .cred-password:focus { outline: none; border-color: var(--accent, #FFAD3A); }
+.cred-verify-icon {
+  font-size: 16px; font-weight: 700; min-width: 18px; text-align: center;
+  cursor: default; transition: color 0.2s;
+}
+.btn-save-cred {
+  padding: 5px 14px; background: var(--accent, #FFAD3A); color: #fff;
+  border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem; font-weight: 500;
+}
+.btn-save-cred:hover { opacity: 0.9; }
+.btn-verify-cred {
+  padding: 5px 10px; background: transparent; color: var(--text-muted, #94a3b8);
+  border: 1px solid var(--border, #334155); border-radius: 6px; cursor: pointer;
+  font-size: 0.78rem; font-weight: 500;
+}
+.btn-verify-cred:hover { border-color: var(--accent, #FFAD3A); color: var(--accent, #FFAD3A); }
+.btn-verify-cred:disabled { opacity: 0.5; cursor: not-allowed; }
 .session-row {
   display: flex; align-items: center; gap: 10px; padding: 10px 0;
   border-bottom: 1px solid var(--border, #334155);
@@ -2621,6 +2763,21 @@ tbody td {
 
 .cv-generate-bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
 
+#iterCards { display: flex; gap: 8px; }
+.cv-rating-summary { margin: 10px 0; padding: 10px 12px; background: #f8f5f0; border-radius: 8px; border-left: 4px solid #8B7355; }
+.rating-header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rating-score { font-size: 18px; font-weight: 800; color: #8B7355; }
+.rating-delta { font-size: 12px; color: #22c55e; font-weight: 600; }
+.rating-rounds { font-size: 11px; color: #888; }
+.rating-details { margin-top: 6px; }
+.rating-details summary { font-size: 12px; color: #666; cursor: pointer; }
+.rating-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 6px; }
+.rating-item { display: flex; justify-content: space-between; font-size: 12px; }
+.rating-label { color: #666; text-transform: capitalize; }
+.rating-verdict { font-size: 12px; color: #555; font-style: italic; margin-top: 4px; }
+.rating-fix-list { font-size: 12px; color: #555; margin: 4px 0 0 16px; padding: 0; }
+.rating-fix-list li { margin-bottom: 3px; }
+
 /* CV/CL Reuse */
 .cv-reuse-section { border-top: 1px solid var(--border, #334155); padding-top: 12px; margin-top: 8px; }
 .cv-reuse-list { display: flex; flex-direction: column; gap: 4px; }
@@ -2787,4 +2944,43 @@ tbody td {
 /* ── Utility: Amber glow ─────────────────────────────────────── */
 .amber-glow {
   box-shadow: 0 0 15px rgba(245, 158, 11, 0.2);
+}
+
+/* ── Dry Run status bar state ────────────────────────────────── */
+.apply-status-bar.dry-run-active {
+  background: #fff3cd;
+  border-color: #ffc107;
+  color: #856404;
+}
+[data-theme="dark"] .apply-status-bar.dry-run-active {
+  background: #332b00;
+  border-color: #ffc107;
+  color: #ffe066;
+}
+
+/* Expiry progress bar */
+.expiry-bar-wrap {
+  width: 100%;
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+.expiry-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+.expiry-bar-section {
+  margin: 4px 0;
+}
+.expiry-bar-section .expiry-bar-label {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  display: block;
+  margin-bottom: 3px;
+}
+.expiry-bar-section .expiry-bar-wrap--modal {
+  height: 8px;
 }

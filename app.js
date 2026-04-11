@@ -280,6 +280,8 @@ function detectOutsourcing(job) {
   const company = (job.company || '').toLowerCase().trim();
   const desc = (job.description || '').toLowerCase();
 
+  if (!company && !desc) return { isOutsourcing: false };
+
   // 1. Known firm list
   if (KNOWN_OUTSOURCING_FIRMS.has(company)) return { isOutsourcing: true, confidence: 'high', reason: 'known firm' };
   // Partial match (company name contains known firm)
@@ -1430,6 +1432,29 @@ function renderHeaderStats() {
   `;
 }
 
+function renderExpiryBar(job, forModal = false) {
+  if (!job.expiresAt) return '';
+  const posted = new Date(job.postedDate);
+  const expires = new Date(job.expiresAt);
+  if (isNaN(posted) || isNaN(expires) || expires <= posted) return '';
+  const now = new Date();
+  const total = expires - posted;
+  const elapsed = now - posted;
+  const pct = Math.min(100, Math.max(0, (elapsed / total) * 100));
+  const color = pct < 50 ? '#4caf50' : pct < 80 ? '#ff9800' : '#f44336';
+  const daysLeft = Math.round((expires - now) / 86400000);
+  const tooltip = daysLeft >= 0
+    ? `Posted: ${formatDate(job.postedDate)} · Expires: ${formatDate(job.expiresAt)} · ${daysLeft} day${daysLeft !== 1 ? 's' : ''} left`
+    : `Posted: ${formatDate(job.postedDate)} · Expires: ${formatDate(job.expiresAt)} · Expired ${Math.abs(daysLeft)} day${Math.abs(daysLeft) !== 1 ? 's' : ''} ago`;
+  if (forModal) {
+    return `<div class="expiry-bar-section" title="${esc(tooltip)}">
+      <span class="expiry-bar-label">Listing age</span>
+      <div class="expiry-bar-wrap expiry-bar-wrap--modal"><div class="expiry-bar-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>
+    </div>`;
+  }
+  return `<div class="expiry-bar-wrap" title="${esc(tooltip)}"><div class="expiry-bar-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>`;
+}
+
 function renderJobs() {
   const filtered = getFiltered();
   const profileMinSalary = profile.minSalary || 0;
@@ -1478,7 +1503,7 @@ function renderJobs() {
         ? `<a class="rating-badge" style="${ratingGradient(job.goworkRating)}" href="${esc(job.goworkUrl || '#')}" target="_blank" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></a>`
         : '<span class="rating-badge rating-niche" title="Not rated on GoWork — likely niche or international">Niche</span>'}</td>
       <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''} <span class="type-badge ${typeClass}">${capitalize(job.type)}</span></td>
-      <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span> <span class="source-inline" title="${esc(job.source)}">${getSourceLogo(job.source)}</span></td>
+      <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span> <span class="source-inline" title="${esc(job.source)}">${getSourceLogo(job.source)}</span>${renderExpiryBar(job)}</td>
       <td class="col-status">
         <select class="status-select status-${job.status}" onchange="setStatus('${job.id}', this.value)">
           ${['new','interested','applied','interview','rejected','hidden','expired'].map(s =>
@@ -1492,6 +1517,7 @@ function renderJobs() {
           <button class="btn-action" onclick="openModal('${job.id}')" title="Details">View</button>
           <button class="btn-action btn-ai ${job.generatedCV ? 'has-generated' : ''}" onclick="openAICV('${job.id}')" title="${job.generatedCV ? 'View generated CV' : 'Generate AI CV'}">CV</button>
           <button class="btn-action btn-ai ${job.coverLetter ? 'has-generated' : ''}" onclick="openAICoverLetter('${job.id}')" title="${job.coverLetter ? 'View generated CL' : 'Generate AI Cover Letter'}">CL</button>
+          <button class="btn-action btn-ai" id="send-cv-btn-${job.id}" onclick="event.stopPropagation(); sendCV('${job.id}')" title="Generate tailored CV + CL and apply">Send</button>
         </div>
       </td>
     </tr>`;
@@ -2303,6 +2329,11 @@ function openAICV(id) {
       <div class="cover-letter-output">
         <pre id="cvText">${esc(job.generatedCV)}</pre>
       </div>
+      ${job.cvTailoringNotes ? `
+      <details class="cv-tailoring-notes">
+        <summary>Tailoring Notes</summary>
+        <pre class="cv-notes-content">${esc(job.cvTailoringNotes)}</pre>
+      </details>` : ''}
       <div class="cover-letter-actions">
         <button class="btn-primary" onclick="copyCV()">Copy to Clipboard</button>
         <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download .txt</button>
@@ -2508,12 +2539,19 @@ async function generateCV(id) {
     job.generatedCV = data.cvText;
     job.generatedCVLang = genLanguage;
     job.generatedCVPdf = data.pdfPath;
+    job.cvTailoringNotes = data.tailoringNotes || null;
+    job.cvFilenameSuggestion = data.filenameSuggestion || null;
     saveState();
 
     output.innerHTML = `
       <div class="cover-letter-output">
         <pre id="cvText">${esc(data.cvText)}</pre>
       </div>
+      ${data.tailoringNotes ? `
+      <details class="cv-tailoring-notes">
+        <summary>Tailoring Notes</summary>
+        <pre class="cv-notes-content">${esc(data.tailoringNotes)}</pre>
+      </details>` : ''}
       <div class="cover-letter-actions">
         <button class="btn-primary" onclick="copyCV()">Copy to Clipboard</button>
         <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download .txt</button>
@@ -2669,6 +2707,7 @@ async function openModal(id) {
       <div class="meta-item">Level: <span class="meta-value">${capitalize(job.experience)}</span></div>
       <div class="meta-item">Contract: <span class="meta-value">${esc(job.contractType || '')}</span></div>
       <div class="meta-item">Posted: <span class="meta-value">${formatDate(job.postedDate)}</span></div>
+      ${renderExpiryBar(job, true)}
       ${job.expiresAt ? `<div class="meta-item">Expires: <span class="meta-value ${new Date(job.expiresAt) < new Date() ? 'expired-text' : ''}">${formatDate(job.expiresAt)}${new Date(job.expiresAt) < new Date() ? ' (expired)' : ''}</span></div>` : ''}
       <div class="meta-item">Source: <span class="meta-value">${esc(job.source || '')}</span></div>
     </div>
@@ -2718,6 +2757,11 @@ async function openModal(id) {
       </div>
       <div id="modalPrepContent">${job.interviewPrep ? `<div class="prep-content">${esc(job.interviewPrep).replace(/\n/g, '<br>')}</div>` : ''}</div>
     </div>` : ''}
+
+    <div class="modal-send-section">
+      <button class="btn-primary" id="send-cv-btn-${job.id}" onclick="sendCV('${job.id}')">Send CV + Cover Letter</button>
+      <span class="send-cv-note">Generates a tailored CV and cover letter, then submits automatically.</span>
+    </div>
 
     <div class="modal-company-actions">
       <button class="btn-secondary" onclick="boostCompany('${esc(job.company)}'); closeModal();" title="Boost all jobs from this company">${isCompanyBoosted(job.company) ? 'Boosted &#9733;' : 'Boost company'}</button>
@@ -2986,6 +3030,25 @@ async function rejectQueueItem(jobId) {
   }
 }
 
+async function sendCV(jobId) {
+  const btn = document.getElementById(`send-cv-btn-${jobId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+  try {
+    const res = await fetch('/api/apply-one', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId, profile, language: genLanguage || 'en' })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed');
+    showToast('CV generating — will apply automatically when ready', 'success');
+    if (btn) { btn.textContent = 'Queued'; }
+  } catch (err) {
+    showToast('Send CV failed: ' + err.message, 'error');
+    if (btn) { btn.disabled = false; btn.textContent = 'Send'; }
+  }
+}
+
 async function processQueue() {
   const btn = document.getElementById('processQueueBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Processing...'; }
@@ -3006,6 +3069,85 @@ async function processQueue() {
   setTimeout(() => {
     if (btn) { btn.disabled = false; btn.textContent = 'Process Approved'; }
   }, 5000);
+}
+
+async function processQueueDryRun() {
+  const btn = document.getElementById('dryRunBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Running...'; }
+
+  try {
+    await fetch('/api/apply-queue/process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dryRun: true })
+    });
+    showToast('Dry run started', 'success');
+  } catch (err) {
+    showToast('Failed to start dry run', 'error');
+  }
+
+  setTimeout(() => {
+    if (btn) { btn.disabled = false; btn.textContent = 'Dry Run'; }
+  }, 5000);
+}
+
+async function approveAllReady() {
+  const ready = applyQueue.filter(item => item.state === 'ready');
+  await Promise.all(ready.map(item =>
+    fetch('/api/apply-queue/' + encodeURIComponent(item.jobId) + '/approve', { method: 'PUT' })
+  ));
+  await loadApplyQueue();
+  showToast(`Approved ${ready.length} items`, 'success');
+}
+
+async function linkExistingCvs() {
+  try {
+    const res = await fetch('/api/apply-queue/link-cvs', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Linked ${data.linked} CVs to queue items`, 'success');
+    await loadApplyQueue();
+  } catch (err) {
+    showToast('Failed to link CVs', 'error');
+  }
+}
+
+function showDryRunSummary(results) {
+  const modal = document.getElementById('coverLetterModal');
+  const body = document.getElementById('coverLetterBody');
+  if (!modal || !body || !Array.isArray(results)) return;
+
+  const passes = results.filter(r => r.checks && Object.values(r.checks).every(v => v)).length;
+  const fails = results.length - passes;
+
+  const rows = results.map(r => {
+    const issues = [];
+    if (r.checks) {
+      if (!r.checks.cvPdfExists) issues.push('No CV PDF');
+      if (!r.checks.coverLetterExists) issues.push('No cover letter');
+      if (!r.checks.credentialsFound) issues.push('No credentials');
+      if (!r.checks.applierFound) issues.push('No applier');
+    }
+    const status = issues.length === 0 ? 'Pass' : 'Fail';
+    return `<tr>
+      <td>${esc(r.jobTitle || r.jobId || '')}</td>
+      <td>${esc(r.portal || '')}</td>
+      <td>${status}</td>
+      <td>${esc(issues.join(', ') || '—')}</td>
+    </tr>`;
+  }).join('');
+
+  body.innerHTML = `<h3>Dry Run Results</h3>
+    <p><strong>${passes}</strong> would succeed, <strong>${fails}</strong> would fail</p>
+    <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
+      <thead><tr style="text-align:left;border-bottom:1px solid var(--border,#334155)">
+        <th style="padding:6px 8px">Job</th>
+        <th style="padding:6px 8px">Portal</th>
+        <th style="padding:6px 8px">Status</th>
+        <th style="padding:6px 8px">Issues</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  modal.style.display = 'flex';
 }
 
 function previewQueueCL(jobId) {
@@ -3090,7 +3232,7 @@ async function saveCredential(portal) {
       // Refresh status
       const statusRes = await fetch('/api/credentials/status');
       credentialStatus = await statusRes.json();
-      updateCredentialIndicators();
+      markSavedCredentials();
     } else {
       showToast(data.error || 'Failed to save', 'error');
     }
@@ -3130,8 +3272,66 @@ function updateSessionIndicators() {
 }
 
 function updateCredentialIndicators() {
-  // Now delegates to session-based indicators
-  loadSessionStatus();
+  markSavedCredentials();
+}
+
+function markSavedCredentials() {
+  const saved = credentialStatus.portals || [];
+  const verified = credentialStatus.verified || {};
+  document.querySelectorAll('.credential-row').forEach(row => {
+    const portal = row.dataset.portal;
+    const icon = document.getElementById(`credVerify-${portal}`);
+    if (!icon) return;
+    const v = verified[portal];
+    if (v) {
+      if (v.ok) {
+        icon.textContent = '✓';
+        icon.style.color = '#4caf50';
+        icon.title = `Verified ${new Date(v.checkedAt).toLocaleTimeString()}`;
+      } else {
+        icon.textContent = '✗';
+        icon.style.color = '#ef4444';
+        icon.title = v.error || 'Verification failed';
+      }
+    } else if (saved.includes(portal)) {
+      icon.textContent = '●';
+      icon.style.color = '#f59e0b';
+      icon.title = 'Credentials saved — click Test to verify';
+    } else {
+      icon.textContent = '';
+      icon.title = '';
+    }
+  });
+}
+
+async function verifyCredential(portal) {
+  const btn = document.getElementById(`verifyBtn-${portal}`);
+  const icon = document.getElementById(`credVerify-${portal}`);
+  if (btn) { btn.disabled = true; btn.textContent = '...'; }
+  if (icon) { icon.textContent = '⟳'; icon.style.color = '#94a3b8'; }
+  try {
+    const res = await fetch(`/api/credentials/${encodeURIComponent(portal)}/verify`, { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      icon.textContent = '✓';
+      icon.style.color = '#4caf50';
+      icon.title = `Verified ${new Date(data.checkedAt).toLocaleTimeString()}`;
+      showToast(`${portal} session verified`, 'success');
+    } else {
+      icon.textContent = '✗';
+      icon.style.color = '#ef4444';
+      icon.title = data.error || 'Not logged in';
+      showToast(`${portal}: not logged in — use Login button to log in manually`, 'error');
+    }
+    // Refresh credentialStatus with latest verify data
+    const statusRes = await fetch('/api/credentials/status');
+    credentialStatus = await statusRes.json();
+  } catch (err) {
+    if (icon) { icon.textContent = '✗'; icon.style.color = '#ef4444'; icon.title = err.message; }
+    showToast('Verification failed: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test'; }
+  }
 }
 
 async function startPortalLogin(portal) {
@@ -3240,6 +3440,28 @@ function handleApplyEvent(event) {
       break;
     case 'waiting':
       if (statusText) statusText.textContent = `Waiting before next application...`;
+      break;
+    case 'dry_run_item': {
+      const issues = [];
+      if (event.checks) {
+        if (!event.checks.cvPdfExists) issues.push('No CV PDF');
+        if (!event.checks.coverLetterExists) issues.push('No cover letter');
+        if (!event.checks.credentialsFound) issues.push('No credentials');
+        if (!event.checks.applierFound) issues.push('No applier');
+      }
+      if (statusBar) {
+        statusBar.style.display = 'flex';
+        statusBar.classList.add('dry-run-active');
+      }
+      if (statusText) statusText.textContent = `[DRY RUN] ${event.jobTitle || event.jobId} — ${issues.length ? issues.join(', ') : 'OK'}`;
+      break;
+    }
+    case 'dry_run_complete':
+      if (statusBar) statusBar.classList.remove('dry-run-active');
+      if (statusBar) statusBar.style.display = 'none';
+      showDryRunSummary(event.results);
+      const dryBtn = document.getElementById('dryRunBtn');
+      if (dryBtn) { dryBtn.disabled = false; dryBtn.textContent = 'Dry Run'; }
       break;
   }
 }
@@ -3647,6 +3869,9 @@ document.addEventListener('DOMContentLoaded', () => {
   initScrapeSSE();
 
   document.getElementById('processQueueBtn')?.addEventListener('click', processQueue);
+  document.getElementById('dryRunBtn')?.addEventListener('click', processQueueDryRun);
+  document.getElementById('approveAllBtn')?.addEventListener('click', approveAllReady);
+  document.getElementById('linkCvsBtn')?.addEventListener('click', linkExistingCvs);
   document.getElementById('applySettingsBtn')?.addEventListener('click', () => {
     document.getElementById('settingMinScore').value = applySettings.minScore;
     document.getElementById('settingDailyCap').value = applySettings.dailyCap;

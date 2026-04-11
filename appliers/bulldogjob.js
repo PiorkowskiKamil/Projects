@@ -54,10 +54,15 @@ export class BulldogJobApplier extends BaseApplier {
 
     await this.humanDelay(2000, 3000);
 
-    // BulldogJob typically redirects to external sites — use AI form filler
+    // BulldogJob typically redirects to external sites — pre-fetch then use AI form filler
     const currentUrl = page.url();
     if (this.isExternalRedirect(currentUrl, this.portalDomain)) {
-      console.log(`[bulldogjob] External redirect to ${currentUrl} — using AI form filler`);
+      console.log(`[bulldogjob] External redirect to ${currentUrl} — pre-fetching via Firecrawl`);
+      const prefetch = await this.prefetchWithFirecrawl(currentUrl);
+      if (prefetch.success) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+        console.log(`[bulldogjob] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
+      }
       await this.fillExternalForm(page, queueItem);
       return; // fillExternalForm handles everything including CV upload
     }
@@ -100,8 +105,8 @@ export class BulldogJobApplier extends BaseApplier {
     });
 
     if (!submitted) {
-      throw new ApplyError('Could not submit — BulldogJob may require external application', {
-        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'external'
+      throw new ApplyError('Could not find a submit button on application page', {
+        portal: this.portal, retryable: true, requiresHuman: false, errorType: 'unknown'
       });
     }
     await this.humanDelay(2000, 3000);

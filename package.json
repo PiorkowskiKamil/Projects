@@ -8,10 +8,13 @@
     "dev": "node --watch server.js",
     "scrape": "node scrape.js",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
-    "backup": "node -e \"const fs=require('fs');const d=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);const dir='backups/'+d;fs.mkdirSync(dir,{recursive:true});['jobs','runs','company-ratings','classification-cache'].forEach(f=>{const src='data/'+f+'.json';if(fs.existsSync(src)){fs.copyFileSync(src,dir+'/'+f+'.json');console.log('backed up',f+'.json')}});console.log('Backup written to',dir);\""
+    "backup": "node -e \"const fs=require('fs');const d=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);const dir='backups/'+d;fs.mkdirSync(dir,{recursive:true});['jobs','runs','company-ratings','classification-cache'].forEach(f=>{const src='data/'+f+'.json';if(fs.existsSync(src)){fs.copyFileSync(src,dir+'/'+f+'.json');console.log('backed up',f+'.json')}});console.log('Backup written to',dir);\"",
+    "test:quality": "node scripts/cv-batch-test.js",
+    "test:quality:update-baseline": "node scripts/cv-batch-test.js --update-baseline"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
+    "@mendable/firecrawl-js": "^4.18.1",
     "cheerio": "^1.0.0",
     "dotenv": "^17.3.1",
     "express": "^4.21.0",

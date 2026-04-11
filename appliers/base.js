@@ -2,7 +2,8 @@
 import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { BaseBrowserAutomation, APP_BASE_URL } from './base-browser.js';
+import { BaseBrowserAutomation, APP_BASE_URL, recordCaptchaEvent } from './base-browser.js';
+import { fetchPage } from '../scrapers/firecrawl-client.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ERRORS_DIR = join(__dirname, '..', 'data', 'errors');
@@ -57,11 +58,20 @@ export class BaseApplier extends BaseBrowserAutomation {
     const page = await this.browser.newPage();
     try {
       await this.setupPage(page);
+      // Pre-fetch form fields via Firecrawl before Puppeteer navigates
+      const prefetch = await this.prefetchWithFirecrawl(queueItem.jobUrl || queueItem.url || '');
+      if (prefetch.success && prefetch.formFields?.length) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+      }
       await this.login(page);
       await this.navigateToJob(page, queueItem);
       await this.fillApplication(page, queueItem);
       if (queueItem.cvPdfPath) {
         await this.uploadCV(page, queueItem.cvPdfPath);
+      }
+      if (queueItem.testMode) {
+        console.log(`[${this.portal}] TEST MODE — stopping before submit`);
+        return { success: true, confirmation: 'test_mode_ok' };
       }
       await this.submitApplication(page);
       const confirmation = await this.verifySubmission(page);
@@ -168,17 +178,34 @@ export class BaseApplier extends BaseBrowserAutomation {
     return 'about:blank';
   }
 
-  /** Cookie-first login: try cookies → if no cookies, require manual login. */
+  /** Persistent-profile login: check if profile already has session → inject cookies → fail. */
   async loginViaCookies(page) {
+    // 1. Try persistent profile — browser was launched with userDataDir, session may already be active
+    try {
+      const checkUrl = this.getPortalHomeUrl();
+      if (checkUrl && checkUrl !== 'about:blank') {
+        await page.goto(checkUrl, { waitUntil: 'networkidle2', timeout: 15000 });
+        await this.humanDelay(1000, 2000);
+        if (await this.isLoggedIn(page)) {
+          console.log(`[${this.portal}] Logged in via persistent browser profile`);
+          return;
+        }
+        console.warn(`[${this.portal}] Persistent profile not logged in, trying cookie injection`);
+      }
+    } catch (err) {
+      console.warn(`[${this.portal}] Profile check failed: ${err.message}`);
+    }
+
+    // 2. Fall back to cookie injection (legacy method)
     if (this.credentials?.cookies?.length) {
       const expiry = new Date(this.credentials.cookiesExpiry || 0);
       if (expiry > new Date()) {
         const success = await this.loginWithCookies(page, this.credentials.cookies);
         if (success) {
-          console.log(`[${this.portal}] Logged in via saved cookies`);
+          console.log(`[${this.portal}] Logged in via injected cookies`);
           return;
         }
-        console.warn(`[${this.portal}] Cookies invalid or expired`);
+        console.warn(`[${this.portal}] Injected cookies invalid or expired`);
       } else {
         console.warn(`[${this.portal}] Cookies expired at ${expiry.toISOString()}`);
       }
@@ -232,9 +259,31 @@ export class BaseApplier extends BaseBrowserAutomation {
     const fillableFields = fields.filter(f => f.type !== 'file');
 
     if (!fillableFields.length) {
-      throw new ApplyError('No form fields found on external page', {
-        portal: this.portal, retryable: false
+      // Page may be a job listing that requires clicking Apply first (e.g. LinkedIn → Indeed job page)
+      const clicked = await page.evaluate(() => {
+        const els = Array.from(document.querySelectorAll('button, a'));
+        const btn = els.find(b => {
+          const text = (b.textContent || '').trim().toLowerCase();
+          return text === 'apply' || text === 'apply now' || text.includes('apply on') ||
+                 text === 'aplikuj' || text.includes('aplikuj teraz');
+        });
+        if (btn) { btn.click(); return true; }
+        return false;
       });
+      if (clicked) {
+        await this.humanDelay(2000, 3000);
+        const retryFields = await this.extractFormFields(page);
+        const retryFillable = retryFields.filter(f => f.type !== 'file');
+        if (retryFillable.length) {
+          fields.push(...retryFillable);
+          fillableFields.push(...retryFillable);
+        }
+      }
+      if (!fillableFields.length) {
+        throw new ApplyError('No form fields found on external page', {
+          portal: this.portal, retryable: false
+        });
+      }
     }
 
     // Safety: too many fields = complex wizard, bail out
@@ -244,50 +293,20 @@ export class BaseApplier extends BaseBrowserAutomation {
       });
     }
 
-    if (await this.detectCaptcha(page)) {
-      throw new ApplyError('CAPTCHA on external application page', {
-        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'captcha'
-      });
-    }
-
-    // Ask LLM to map profile to fields
-    try {
-      const res = await fetch(`${APP_BASE_URL}/api/analyze-form`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: fillableFields,
-          profile: queueItem.profile || {},
-          job: { title: queueItem.jobTitle, company: queueItem.jobCompany }
-        })
-      });
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      const mappings = data.mappings || [];
-
-      for (const { selector, value } of mappings) {
-        if (!selector || !value) continue;
-        try {
-          await page.evaluate((sel, val) => {
-            const el = document.querySelector(sel);
-            if (!el) return;
-            if (el.tagName === 'SELECT') {
-              const opt = Array.from(el.options).find(o =>
-                o.text.toLowerCase().includes(val.toLowerCase()));
-              if (opt) { el.value = opt.value; }
-            } else {
-              el.value = val;
-            }
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-          }, selector, value);
-          await this.humanDelay(150, 350);
-        } catch { /* skip unfillable fields */ }
+    const captcha = await this.detectCaptcha(page);
+    if (captcha.type !== 'none') {
+      recordCaptchaEvent(this.portal, captcha.type);
+      if (captcha.requiresHuman) {
+        await this.screenshotOnError(page, `captcha-${this.portal}-${captcha.type}`);
+        throw new ApplyError(`CAPTCHA on external application page (${captcha.type})`, {
+          portal: this.portal, retryable: false, requiresHuman: true, errorType: 'captcha'
+        });
       }
-      console.log(`[${this.portal}] AI filled ${mappings.length} fields on external form`);
-    } catch (err) {
-      console.warn(`[${this.portal}] AI form analysis failed: ${err.message}`);
+      console.log(`[${this.portal}] Non-blocking CAPTCHA detected (${captcha.type}) — continuing`);
     }
+
+    // Fill each field using the AI question-answering endpoint
+    await this._fillFieldsWithAI(page, fillableFields, queueItem);
 
     // Upload CV via file input
     if (queueItem.cvPdfPath) {
@@ -327,32 +346,194 @@ export class BaseApplier extends BaseBrowserAutomation {
       if (!hasNext) break;
       await this.humanDelay(2000, 3000);
       const newFields = await this.extractFormFields(page);
-      if (newFields.filter(f => f.type !== 'file' && !f.value).length === 0) break;
+      const unfilled = newFields.filter(f => f.type !== 'file' && !f.value);
+      if (!unfilled.length) break;
+      await this._fillFieldsWithAI(page, unfilled, queueItem);
+    }
+  }
+
+  /** Classify the HTML input type into a question type for the AI endpoint. */
+  _classifyQuestionType(field) {
+    if (field.type === 'select') return 'select';
+    if (field.type === 'radio') return 'radio';
+    if (field.type === 'checkbox') return 'checkbox';
+    if (field.type === 'date') return 'date';
+    if (field.type === 'number' || field.type === 'tel') return 'numeric';
+    const label = (field.label || '').toLowerCase();
+    if (/salary|wynagrodzeni|rate|stawka|year.*exp|lat.*do/.test(label)) return 'numeric';
+    return 'text';
+  }
+
+  /** Route a question label to a profile section for targeted context. */
+  _inferProfileSection(field) {
+    const label = (field.label || '').toLowerCase();
+    if (/name|imię|nazwisko|first|last|email|phone|tel|adres|address|city|miasto/.test(label)) return 'personal_info';
+    if (/salary|wynagrodzeni|rate|stawka/.test(label)) return 'salary';
+    if (/language|język/.test(label)) return 'languages';
+    if (/education|wykształcen|degree|uczelnia|school/.test(label)) return 'education';
+    if (/certif|certyfikat/.test(label)) return 'certifications';
+    if (/project|projekt/.test(label)) return 'projects';
+    if (/skill|umiej|tech|stack/.test(label)) return 'skills';
+    if (/available|dostępn|start|notice|wypowiedzeni/.test(label)) return 'availability';
+    if (/authoriz|uprawni|visa|permit|work permit|pozwolenie/.test(label)) return 'legal';
+    if (/experience|doświadcz|year.*work|seniority/.test(label)) return 'experience';
+    return null;
+  }
+
+  /** Ask AI to answer each field, fill it, then fix any immediate validation errors (max 2 retries). */
+  async _fillFieldsWithAI(page, fillableFields, queueItem) {
+    const profile = queueItem.profile || {};
+    const prefetchedFields = queueItem._prefetchedFormFields || [];
+    const prefetchNote = prefetchedFields.length
+      ? `\n\nForm field inventory (pre-scraped):\n${prefetchedFields.map(f => `- ${f.name || f.id || f.placeholder} (${f.type})`).join('\n')}`
+      : '';
+    const jobDescription = (queueItem.jobDescription || '') + prefetchNote;
+    let filledCount = 0;
+
+    for (const field of fillableFields) {
+      if (!field.selector || !field.label) continue;
+      if (field.value) continue; // skip already-filled
+
+      const questionType = this._classifyQuestionType(field);
+      const profileSection = this._inferProfileSection(field);
+
       try {
-        const res2 = await fetch(`${APP_BASE_URL}/api/analyze-form`, {
+        const res = await fetch(`${APP_BASE_URL}/api/answer-form-question`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: newFields.filter(f => f.type !== 'file'),
-            profile: queueItem.profile || {},
-            job: { title: queueItem.jobTitle, company: queueItem.jobCompany }
-          })
+          body: JSON.stringify({ question: field.label, questionType, options: field.options, profileSection, profile, jobDescription })
         });
-        const data2 = await res2.json();
-        for (const { selector, value } of (data2.mappings || [])) {
-          if (!selector || !value) continue;
-          try {
-            await page.evaluate((sel, val) => {
-              const el = document.querySelector(sel);
-              if (!el || el.value) return;
-              el.value = val;
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-            }, selector, value);
-          } catch { /* skip */ }
+        const data = await res.json();
+        if (data.error || !data.answer) continue;
+
+        await this._applyFieldAnswer(page, field, data.answer, questionType);
+        await this.humanDelay(150, 350);
+        filledCount++;
+
+        // Check for immediate validation error and fix up to 2 times
+        let previousAnswer = data.answer;
+        for (let fix = 0; fix < 2; fix++) {
+          const fieldError = await this._getFieldError(page, field.selector);
+          if (!fieldError) break;
+
+          const fixRes = await fetch(`${APP_BASE_URL}/api/answer-form-question`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question: field.label, questionType, options: field.options, profileSection, profile, jobDescription, error: fieldError, previousAnswer })
+          });
+          const fixData = await fixRes.json();
+          if (fixData.error || !fixData.answer) break;
+
+          previousAnswer = fixData.answer;
+          await this._applyFieldAnswer(page, field, fixData.answer, questionType);
+          await this.humanDelay(150, 350);
         }
-      } catch { /* skip page */ }
+      } catch (err) {
+        console.warn(`[${this.portal}] Failed to AI-answer field "${field.label}": ${err.message}`);
+      }
     }
+
+    console.log(`[${this.portal}] AI answered and filled ${filledCount} fields`);
+  }
+
+  /** Apply a single answer to a form field element. */
+  async _applyFieldAnswer(page, field, answer, questionType) {
+    await page.evaluate((sel, val, qType) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      if (el.tagName === 'SELECT') {
+        const opt = Array.from(el.options).find(o =>
+          o.text.toLowerCase().trim() === val.toLowerCase().trim() ||
+          o.text.toLowerCase().includes(val.toLowerCase()));
+        if (opt) el.value = opt.value;
+      } else if (qType === 'checkbox') {
+        el.checked = val === 'true';
+      } else if (qType === 'radio') {
+        const radios = document.querySelectorAll(`[name="${el.name}"]`);
+        for (const r of radios) {
+          if (r.value.toLowerCase().trim() === val.toLowerCase().trim()) {
+            r.checked = true;
+            break;
+          }
+        }
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, field.selector, String(answer), questionType);
+  }
+
+  /** Find validation error text near a field element. */
+  async _getFieldError(page, selector) {
+    return page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const describedBy = el.getAttribute('aria-describedby');
+      if (describedBy) {
+        const desc = document.getElementById(describedBy);
+        if (desc && desc.textContent.trim()) return desc.textContent.trim();
+      }
+      const container = el.closest('div,fieldset,li,p') || el.parentElement;
+      if (!container) return null;
+      const errorEl = container.querySelector('[class*="error"],[class*="invalid"],[role="alert"]');
+      return errorEl ? errorEl.textContent.trim() : null;
+    }, selector);
+  }
+
+  // ── Firecrawl pre-fetch ─────────────────────────────────────
+
+  /**
+   * Pre-fetch an application page via Firecrawl (handles Cloudflare / JS rendering).
+   * Used before Puppeteer navigates, to pre-map form fields.
+   *
+   * @param {string} url
+   * @returns {Promise<{ success: true, formFields: object[] }|{ success: false }>}
+   */
+  async prefetchWithFirecrawl(url) {
+    try {
+      const html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
+      if (!html) return { success: false };
+
+      // Extract form fields from HTML without a DOM — use simple regex-based parsing
+      const formFields = this._extractFormFieldsFromHtml(html);
+      return { success: true, formFields };
+    } catch (err) {
+      console.warn(`[${this.portal}] Firecrawl pre-fetch failed for ${url}: ${err.message}`);
+      return { success: false };
+    }
+  }
+
+  /**
+   * Extract input/select/textarea elements from raw HTML string.
+   * Returns a flat list of { tag, type, name, id, placeholder, label } objects.
+   * @param {string} html
+   * @returns {object[]}
+   */
+  _extractFormFieldsFromHtml(html) {
+    const fields = [];
+    // Match <input>, <textarea>, <select> tags
+    const tagRe = /<(input|textarea|select)([^>]*)>/gi;
+    let m;
+    while ((m = tagRe.exec(html)) !== null) {
+      const tag = m[1].toLowerCase();
+      const attrs = m[2];
+      const get = (attr) => {
+        const re = new RegExp(`${attr}=["']([^"']*?)["']`, 'i');
+        const match = attrs.match(re);
+        return match ? match[1] : '';
+      };
+      const type = get('type') || (tag === 'select' ? 'select' : tag === 'textarea' ? 'textarea' : 'text');
+      if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue;
+      fields.push({
+        tag,
+        type,
+        name: get('name'),
+        id: get('id'),
+        placeholder: get('placeholder'),
+      });
+    }
+    return fields;
   }
 
   // ── Abstract methods — must be overridden by subclasses ────

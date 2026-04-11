@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # AI Job Hunter
 
 AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish job portals, scores matches against user profile, and manages application pipeline.
@@ -31,8 +35,32 @@ node server.js          # Start server on localhost:3000
 npm run dev             # Start with --watch (auto-restart)
 npm run scrape          # Run scrape cycle once
 npm run backup          # Snapshot data/*.json to backups/<timestamp>/
-npm test                # Run test suite (when available)
+npm test                # Run full test suite (19 tests, runs serially — maxWorkers:1)
+npm test -- --testPathPattern=scoring   # Run a single test file by name
+npm run test:quality                    # Run CV batch quality gate (5 jobs, lang=en)
+npm run test:quality:update-baseline    # Run quality gate and save new baseline
 ```
+
+Tests run serially (`maxWorkers: 1`) because `orchestrator-circuit.test.js` reads/writes `data/rate-limits.json`. Do not set `--runInBand` separately; it is already enforced.
+
+## CV Generation Pipeline
+
+The `agents/` directory contains a multi-agent CV generation system invoked via `runCVTeam()` in `agents/cv-team.js`:
+
+```
+agents/cv-team.js          Orchestrator — runs generator → critic → editor loop
+agents/generator-agent.js  Generates tailored CV text from profile + job
+agents/critic-agent.js     Scores CV and returns structured improvement notes
+agents/editor-agent.js     Applies critic fixes and returns revised CV
+agents/validator.js        Rule-based pre-flight checker (forbidden phrases, word counts, etc.)
+CV_Generation.md           Human-readable generation rules read by generator/critic at runtime
+```
+
+**Flow:** `runCVTeam({ anthropic, profile, job, language, maxIterations, model })` → calls generator → validator → critic → editor (up to `maxIterations` rounds) → returns `{ cvText, finalScore, ratings, filenameSuggestion }`.
+
+The validator in `agents/validator.js` is a synchronous pre-filter — it runs before the LLM critic and catches rule violations (forbidden phrases, bullet word count, solo-developer signals, collaboration inflation). Violations are returned as structured data and fed back into the next generation round.
+
+`scripts/cv-batch-test.js` drives batch quality testing: reads jobs from `data/mock-jobs.json`, runs `runCVTeam()` for each, prints a score table with per-category thresholds, and optionally saves a baseline to `data/cv-quality-baseline.json`.
 
 ## Conventions
 - Vanilla JavaScript — no TypeScript, no frontend frameworks
@@ -46,16 +74,45 @@ npm test                # Run test suite (when available)
 
 This project uses **Claude Code Agent Teams** (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: 1` is enabled). When a task is non-trivial or spans multiple domains, create a team instead of handling everything in the main session.
 
-### Team Members
+### Permanent Team — Always Present
+
+Every feature team **must** include these three members:
+
+| Agent | Definition | Owns |
+|---|---|---|
+| `frontend-architect` | `.claude/agents/frontend-architect.md` | `app.js`, `index.html`, `styles.css` |
+| `backend-engineer` | `.claude/agents/backend-engineer.md` | `server.js`, `appliers/orchestrator.js` |
+| `feature-tester` | `.claude/agents/feature-tester.md` | `scripts/ui-test-harness.js` (read-only on all else) |
+
+Nothing is "done" until **feature-tester** confirms it. Teammates signal the tester when they complete each task.
+
+### Feature-Tester Protocol
+
+When a teammate finishes implementing something, they send:
+> "Implemented: [what was built]. Test: [what to verify]."
+
+The tester picks the right strategy automatically:
+
+| What changed | Test strategy |
+|---|---|
+| UI — buttons, modals, forms | Puppeteer browser test via `scripts/ui-test-harness.js` |
+| API endpoint | HTTP request against `localhost:3000` |
+| Auto-apply pipeline | testMode dry run via `POST /api/apply-queue/process` |
+| CV generation | `node scripts/cv-batch-test.js --count 3` |
+
+On fail: tester tells teammate to fix, re-tests, then reports to team lead once passing.
+
+### Domain Specialists — Add as Needed
 
 | Role | Agent definition | Owns |
 |------|-----------------|------|
 | Scraper Doctor | `scraper-doctor` | `scrapers/*.js`, `scrape.js`, `data/skill-clusters.json`, `data/runs.json` |
-| Backend Engineer | `backend-engineer` | `server.js`, `appliers/orchestrator.js` |
-| Frontend Architect | `frontend-architect` | `app.js`, `index.html`, `styles.css` |
 | Auto-Apply Specialist | `auto-apply-specialist` | `appliers/`, `editors/`, `data/apply-queue.json` |
 | Test Engineer | `test-engineer` | `tests/`, `jest.config.js` |
 | DevOps Guardian | `devops-guardian` | `.env*`, `data/credentials.enc`, ops scripts |
+| CV Rater | `cv-rater` | Read-only evaluator — no file ownership |
+| CV Generator | `cv-generator` | `agents/`, `CV_Generation.md` |
+| CV Prompt Engineer | `cv-prompt-engineer` | `CV_Generation.md` — diagnoses rater feedback, updates generation rules |
 
 Each agent definition in `.claude/agents/` specifies file ownership and shared-file coordination rules. Teammates must not edit files they don't own — use messages to request changes from the owning teammate.
 
@@ -67,16 +124,16 @@ Each agent definition in `.claude/agents/` specifies file ownership and shared-f
 ### How to route tasks
 
 1. **Evaluate the task.** Identify which files and domains it touches using the routing table above.
-2. **Create a team** with `TeamCreate`, spawning only the teammates needed. Reference agent definitions by name (e.g. "Spawn a teammate using the scraper-doctor agent type"). Keep teams to 3-5 teammates max.
+2. **Create a team** with `TeamCreate`, always including `frontend-architect`, `backend-engineer`, and `feature-tester`. Add domain specialists as needed. Keep teams to 3-5 teammates max.
 3. **Break work into tasks** on the shared task list. Each task should be a self-contained unit that one teammate can complete. Set dependencies where outputs feed into each other (e.g. API endpoint must complete before UI integration).
 4. **Assign file ownership clearly.** Each file should be edited by exactly one teammate to avoid conflicts. If a change spans shared files, one teammate owns the edit and others review via messages.
 5. **Let teammates self-coordinate.** They can message each other, claim tasks, and unblock dependents. Monitor progress and redirect if needed — don't micromanage.
-6. **Always include `test-engineer`** as a teammate when code changes are being made. They verify nothing broke after implementation teammates finish.
+6. **feature-tester verifies every task** before it is marked complete. Do not mark a task done without tester confirmation.
 7. **Clean up with the lead** (this session) when all tasks are complete. Never let a teammate run cleanup.
 
 ### Slash commands
 
-Users can invoke agents directly via `/scraper-doctor`, `/backend-engineer`, `/frontend-architect`, `/auto-apply-specialist`, `/test-engineer`, `/devops-guardian`. These activate the agent as a focused skill in the current session (not as a team).
+Users can invoke agents directly via `/scraper-doctor`, `/backend-engineer`, `/frontend-architect`, `/auto-apply-specialist`, `/test-engineer`, `/devops-guardian`, `/cv-rater`, `/feature-tester`. These activate the agent as a focused skill in the current session (not as a team).
 
 ## Engineering Discipline
 
@@ -176,5 +233,4 @@ Fix identified issues after analysis. Use `/simplify` to trigger.
 ## Known Issues
 - 5/7 scrapers return empty skills arrays
 - `app.js` is a 3,544-line monolith — needs modularization
-- No test suite yet
 - Pracuj.pl salary parsing doesn't handle Polish decimal format

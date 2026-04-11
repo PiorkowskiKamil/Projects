@@ -82,6 +82,84 @@ test('does not flag solo-accurate phrasing as collaboration inflation', () => {
   expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(false);
 });
 
+test('detects cloud-hosted as forbidden phrase', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Built a cloud-hosted feature pipeline reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.passed).toBe(false);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('cloud-hosted'))).toBe(true);
+});
+
+test('does not flag "ready for production" as production-ready', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Built a feature pipeline ready for production deployment, reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('production-ready'))).toBe(false);
+});
+
+test('does not flag "deployed to the cloud" as cloud-deployed', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Built and deployed a pipeline to the cloud, reducing latency by 40%.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('cloud-deployed'))).toBe(false);
+});
+
+test('does not flag "cloud hosting" as cloud-hosted', () => {
+  const cv = CLEAN_CV.replace('Built a feature pipeline reducing latency by 40%.',
+    'Evaluated cloud hosting options for the feature pipeline.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'forbidden_phrase' && v.detail.includes('cloud-hosted'))).toBe(false);
+});
+
+test('detects collaboration_inflation for "worked with engineers"', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Worked with engineers to deliver the feature pipeline.');
+  const r = validateCV(cv);
+  expect(r.passed).toBe(false);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(true);
+});
+
+test('detects collaboration_inflation for "worked with the team"', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Worked with the team to ship the dashboard.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(true);
+});
+
+test('does not flag "collaborated with a client" as collaboration inflation', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Collaborated with a client to define requirements.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(false);
+});
+
+test('does not flag "collaborated with external stakeholders" as collaboration inflation', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Collaborated with external stakeholders to gather feedback.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(false);
+});
+
+test('does not flag "collaborated without" as collaboration inflation', () => {
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
+    '- Collaborated without any team involvement, as sole developer.');
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'collaboration_inflation')).toBe(false);
+});
+
+test('validateCV(null) returns invalid_input violation', () => {
+  const r = validateCV(null);
+  expect(r.passed).toBe(false);
+  expect(r.violations).toHaveLength(1);
+  expect(r.violations[0].rule).toBe('invalid_input');
+});
+
+test('validateCV(undefined) returns invalid_input violation', () => {
+  const r = validateCV(undefined);
+  expect(r.passed).toBe(false);
+  expect(r.violations[0].rule).toBe('invalid_input');
+});
+
 test('returns all violations, not just first', () => {
   const cv = `PROFESSIONAL SUMMARY
 Only one line.

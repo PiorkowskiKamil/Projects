@@ -166,6 +166,7 @@ async function scrapeHTML() {
       const href = $el.attr('href') || '';
 
       if (title && isAIJob(title, [], '')) {
+        const postedDate = new Date().toISOString();
         results.push({
           title,
           company: company || 'Unknown',
@@ -179,7 +180,8 @@ async function scrapeHTML() {
           description: title,
           url: href.startsWith('http') ? href : `https://nofluffjobs.com${href}`,
           source: 'nofluffjobs',
-          postedDate: new Date().toISOString(),
+          postedDate,
+          expiresAt: new Date(new Date(postedDate).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
           scrapedAt: new Date().toISOString()
         });
       }

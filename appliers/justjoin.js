@@ -41,6 +41,13 @@ export class JustJoinApplier extends BaseApplier {
   }
 
   async fillApplication(page, queueItem) {
+    // Check if already applied before attempting
+    if (await this.detectAlreadyApplied(page)) {
+      throw new ApplyError('Already applied to this job on JustJoin.it', {
+        portal: this.portal, retryable: false, errorType: 'duplicate'
+      });
+    }
+
     // Click Apply button
     const applyClicked = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button, a'));
@@ -58,12 +65,31 @@ export class JustJoinApplier extends BaseApplier {
       });
     }
 
-    await this.humanDelay(2000, 3000);
+    await this.humanDelay(1000, 1500);
 
-    // Check for external redirect
+    // Check for external redirect before attempting to fill
     if (this.isExternalRedirect(page.url(), this.portalDomain)) {
       throw new ApplyError(`External application redirect: ${page.url()}`, {
         portal: this.portal, retryable: false, requiresHuman: true, errorType: 'external'
+      });
+    }
+
+    // Wait for form fields to appear in the modal
+    try {
+      await page.waitForFunction(() => {
+        const fields = document.querySelectorAll('input[type="text"], input[type="email"], textarea, input[type="file"]');
+        return fields.length > 0;
+      }, { timeout: 8000 });
+    } catch {
+      console.warn('[justjoin] Form fields did not appear within 8s — proceeding anyway');
+    }
+
+    // Detect CAPTCHA before filling
+    const captcha = await this.detectCaptcha(page);
+    if (captcha.type !== 'none' && captcha.requiresHuman) {
+      await this.screenshotOnError(page, `captcha-justjoin-${captcha.type}`);
+      throw new ApplyError(`CAPTCHA detected (${captcha.type}) — requires manual intervention`, {
+        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'captcha'
       });
     }
 

@@ -1,5 +1,6 @@
 // JustJoin.it scraper — uses their public API
 import { isAIJob } from './keywords.js';
+import { extractSkills } from './extract-skills.js';
 
 const API_URL = 'https://api.justjoin.it/v2/user-panel/offers';
 
@@ -77,13 +78,20 @@ export async function scrape(config = {}) {
         const niceSkills = (offer.niceToHaveSkills || []).map(s =>
           typeof s === 'string' ? { name: s, level: 'nice to have' } : { name: s.name, level: 'nice to have' }
         );
-        const skills = [...requiredSkills, ...niceSkills];
+        const apiSkills = [...requiredSkills, ...niceSkills];
         // Append language requirements as skills with CEFR levels
         for (const lang of (offer.languages || [])) {
           const name = LANG_CODES[lang.code] || lang.name || lang.code;
-          if (name) skills.push({ name, level: (lang.level || '').toUpperCase() || null });
+          if (name) apiSkills.push({ name, level: (lang.level || '').toUpperCase() || null });
         }
         const desc = offer.body || offer.description || '';
+        // Supplement with description-based extraction when API skills are sparse
+        const descSkills = extractSkills(`${title} ${desc}`);
+        const apiNames = new Set(apiSkills.map(s => s.name.toLowerCase()));
+        const skills = [
+          ...apiSkills,
+          ...descSkills.filter(s => !apiNames.has(s.name.toLowerCase()))
+        ];
 
         const aiMatch = isAIJob(title, skills, desc);
         if (!aiMatch && !isBroadPass) continue;
@@ -160,14 +168,20 @@ async function scrapeFallback() {
       if (!city.includes('warszawa') && !city.includes('warsaw') && offer.workplace_type !== 'remote') continue;
 
       const LANG_CODES2 = { pl: 'Polish', en: 'English', de: 'German', fr: 'French', es: 'Spanish', uk: 'Ukrainian', ru: 'Russian' };
-      const skills = (offer.skills || offer.requiredSkills || []).map(s =>
+      const apiSkills2 = (offer.skills || offer.requiredSkills || []).map(s =>
         typeof s === 'string' ? { name: s, level: null } : { name: s.name, level: s.level || null }
       );
       for (const lang of (offer.languages || [])) {
         const name = LANG_CODES2[lang.code] || lang.name || lang.code;
-        if (name) skills.push({ name, level: (lang.level || '').toUpperCase() || null });
+        if (name) apiSkills2.push({ name, level: (lang.level || '').toUpperCase() || null });
       }
       const desc = offer.body || '';
+      const descSkills2 = extractSkills(`${title} ${desc}`);
+      const apiNames2 = new Set(apiSkills2.map(s => s.name.toLowerCase()));
+      const skills = [
+        ...apiSkills2,
+        ...descSkills2.filter(s => !apiNames2.has(s.name.toLowerCase()))
+      ];
 
       if (!isAIJob(title, skills, desc)) continue;
 

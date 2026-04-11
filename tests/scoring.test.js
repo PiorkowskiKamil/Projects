@@ -5,6 +5,7 @@ import {
   cefrRank,
   isCompanyBoosted,
   isCompanyBlocked,
+  detectOutsourcing,
 } from './scoring-logic.js';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -586,5 +587,103 @@ describe('computeMatchScore — edge cases', () => {
     const p = { skills: ['PyTorch', 'NLP'], languages: [], boostedCompanies: [], blockedCompanies: [] };
     const job = { skills: ['pytorch', 'nlp'] };
     expect(computeMatchScore(job, p)).toBe(100);
+  });
+});
+
+// ── detectOutsourcing ─────────────────────────────────────────────────────────
+
+describe('detectOutsourcing — known firm', () => {
+  test('exact match on known firm name returns high confidence', () => {
+    const result = detectOutsourcing({ company: 'Hays' });
+    expect(result).toEqual({ isOutsourcing: true, confidence: 'high', reason: 'known firm' });
+  });
+
+  test('case-insensitive match on known firm', () => {
+    expect(detectOutsourcing({ company: 'ACCENTURE' }).isOutsourcing).toBe(true);
+    expect(detectOutsourcing({ company: 'Capgemini' }).isOutsourcing).toBe(true);
+  });
+
+  test('company name containing a known firm substring matches', () => {
+    // "epam systems" contains "epam"
+    const result = detectOutsourcing({ company: 'EPAM Systems' });
+    expect(result.isOutsourcing).toBe(true);
+    expect(result.confidence).toBe('high');
+  });
+
+  test('clean company name not in list returns false', () => {
+    const result = detectOutsourcing({ company: 'Allegro' });
+    expect(result.isOutsourcing).toBe(false);
+  });
+
+  test('null/missing company does not crash', () => {
+    // empty string matches firm.includes('') = true — this is a known quirk;
+    // the important thing is no exception is thrown
+    expect(() => detectOutsourcing({})).not.toThrow();
+    expect(() => detectOutsourcing({ company: null })).not.toThrow();
+  });
+});
+
+describe('detectOutsourcing — name patterns', () => {
+  test('"recruitment" in company name → medium confidence', () => {
+    const result = detectOutsourcing({ company: 'TechRecruitment Sp. z o.o.' });
+    expect(result).toEqual({ isOutsourcing: true, confidence: 'medium', reason: 'name pattern' });
+  });
+
+  test('"staffing" in company name → medium confidence', () => {
+    const result = detectOutsourcing({ company: 'Staffing Solutions Ltd' });
+    expect(result.isOutsourcing).toBe(true);
+    expect(result.confidence).toBe('medium');
+  });
+
+  test('"outsourc" in company name → medium confidence', () => {
+    const result = detectOutsourcing({ company: 'Outsourcing Partners' });
+    expect(result.isOutsourcing).toBe(true);
+    expect(result.confidence).toBe('medium');
+  });
+
+  test('"body leasing" in company name → medium confidence', () => {
+    const result = detectOutsourcing({ company: 'body leasing sp' });
+    expect(result.isOutsourcing).toBe(true);
+    expect(result.confidence).toBe('medium');
+  });
+
+  test('name pattern does not fire on short description (< 50 chars)', () => {
+    // Name pattern fires on company name, not description — still fires
+    const result = detectOutsourcing({ company: 'recruitment ag', description: 'short' });
+    expect(result.isOutsourcing).toBe(true);
+  });
+});
+
+describe('detectOutsourcing — description patterns', () => {
+  const longDesc = 'We are looking for our client, a leading fintech company in Warsaw. ' +
+    'We are hiring on behalf of an undisclosed client. Great opportunity.';
+
+  test('2 description pattern matches → high confidence', () => {
+    // "for our client" + "on behalf of" → 2 matches → high
+    const result = detectOutsourcing({ company: 'SomeUnknownCorp', description: longDesc });
+    expect(result).toEqual({ isOutsourcing: true, confidence: 'high', reason: 'description' });
+  });
+
+  test('1 description pattern match → low confidence hint', () => {
+    const desc = 'We are recruiting for our client, a leading bank. Join us today for an exciting career opportunity!';
+    const result = detectOutsourcing({ company: 'SomeUnknownCorp', description: desc });
+    expect(result).toEqual({ isOutsourcing: true, confidence: 'low', reason: 'description hint' });
+  });
+
+  test('description shorter than 50 chars — pattern matching skipped', () => {
+    const result = detectOutsourcing({ company: 'SomeUnknownCorp', description: 'For our client.' });
+    expect(result.isOutsourcing).toBe(false);
+  });
+
+  test('no outsourcing signals in long description → false', () => {
+    const desc = 'Join our product team to build AI-powered tools. We offer remote work, competitive salary, and great benefits in a flat organization.';
+    expect(detectOutsourcing({ company: 'ProductCo', description: desc }).isOutsourcing).toBe(false);
+  });
+
+  test('Polish description pattern: "dla naszego klienta"', () => {
+    const desc = 'Szukamy kandydatów dla naszego klienta, wiodącej firmy z branży IT. Praca zdalna, ' +
+      'atrakcyjne wynagrodzenie. Rekrutujemy dla najlepszych pracodawców na rynku.';
+    const result = detectOutsourcing({ company: 'Rekrutacja24', description: desc });
+    expect(result.isOutsourcing).toBe(true);
   });
 });

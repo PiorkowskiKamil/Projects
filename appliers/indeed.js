@@ -41,13 +41,27 @@ export class IndeedApplier extends BaseApplier {
   }
 
   async fillApplication(page, queueItem) {
+    // Wait up to 8s for the apply button to render (Indeed loads it asynchronously)
+    try {
+      await page.waitForFunction(() => {
+        const els = Array.from(document.querySelectorAll('button, a'));
+        return els.some(b => {
+          const text = (b.textContent || '').trim().toLowerCase();
+          return text.includes('apply now') || text.includes('apply on indeed') ||
+                 text.includes('aplikuj') || text === 'apply';
+        });
+      }, { timeout: 8000 });
+    } catch {
+      console.warn('[indeed] Apply button did not appear within 8s');
+    }
+
     // Click Apply button
     const applyClicked = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button, a'));
       const applyBtn = btns.find(b => {
         const text = (b.textContent || '').trim().toLowerCase();
         return text.includes('apply now') || text.includes('apply on indeed') ||
-               text.includes('aplikuj') || text.includes('apply');
+               text.includes('aplikuj') || text === 'apply';
       });
       if (applyBtn) { applyBtn.click(); return true; }
       return false;
@@ -65,7 +79,12 @@ export class IndeedApplier extends BaseApplier {
     const currentUrl = page.url();
     if (this.isExternalRedirect(currentUrl, this.portalDomain) &&
         !currentUrl.includes('indeed.com')) {
-      console.log(`[indeed] External redirect to ${currentUrl} — using AI form filler`);
+      console.log(`[indeed] External redirect to ${currentUrl} — pre-fetching via Firecrawl`);
+      const prefetch = await this.prefetchWithFirecrawl(currentUrl);
+      if (prefetch.success) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+        console.log(`[indeed] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
+      }
       await this.fillExternalForm(page, queueItem);
       return; // fillExternalForm handles everything
     }
@@ -100,9 +119,15 @@ export class IndeedApplier extends BaseApplier {
       }, queueItem.coverLetter);
     }
 
-    // Process multi-step (Indeed has Continue buttons between steps)
+    // Process multi-step (Indeed has Continue buttons between steps) — 30s timeout
     let steps = 5;
+    const deadline = Date.now() + 30000;
     while (steps-- > 0) {
+      if (Date.now() > deadline) {
+        console.warn('[indeed] Multi-step form timeout reached');
+        break;
+      }
+
       const hasSubmit = await page.evaluate(() => {
         return !!Array.from(document.querySelectorAll('button')).find(b =>
           (b.textContent || '').toLowerCase().includes('submit'));

@@ -281,7 +281,7 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
     return { status: 'already_processing' };
   }
 
-  const { dryRun = false } = options;
+  const { dryRun = false, testMode = false } = options;
   processing = true;
   const results = [];
 
@@ -380,6 +380,7 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
       }
 
       // Apply!
+      if (testMode) item.testMode = true;
       emitSSE({ type: 'applying', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle });
       updateQueueItem(item.jobId, { state: 'applying' });
 

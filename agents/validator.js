@@ -7,6 +7,18 @@ const FORBIDDEN_PHRASES = [
 ];
 
 export function validateCV(cvText) {
+  if (!cvText || typeof cvText !== 'string') {
+    return {
+      passed: false,
+      violations: [{
+        rule: 'invalid_input',
+        location: 'top',
+        detail: 'CV text is missing or not a string',
+        fix: 'Pass a non-empty string to validateCV().'
+      }]
+    };
+  }
+
   const violations = [];
   const lines = cvText.split('\n');
 
@@ -90,8 +102,8 @@ export function validateCV(cvText) {
       }
     }
 
-    // Solo-developer collaboration inflation
-    if (/collaborated with\b/i.test(trimmed)) {
+    // Solo-developer collaboration inflation (internal team language only)
+    if (/(collaborated|worked) with (the\s+)?(team|teams|backend|frontend|engineers|developers|colleagues|peers)\b/i.test(trimmed)) {
       violations.push({
         rule: 'collaboration_inflation',
         location: `Line ${i + 1}: "${trimmed.slice(0, 60)}"`,

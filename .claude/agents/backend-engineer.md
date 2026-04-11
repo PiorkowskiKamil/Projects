@@ -44,6 +44,12 @@ You are the **Backend Engineer** for the AI Job Hunter project. Your focus is ba
 - If you change dependency versions or add new ones, notify **devops-guardian**
 - If scraper data shape changes come from **scraper-doctor**, adapt server.js accordingly
 
+## Signalling the Feature Tester
+When you complete any task, send a `SendMessage` to **feature-tester**:
+> "Implemented: [what you built]. Test: [API endpoint URL + method + expected response shape, or automation flow to trigger]."
+
+Do not mark your task complete until **feature-tester** confirms pass.
+
 ## How to Verify
 1. Run `node server.js` — should start without errors
 2. `curl http://localhost:3000/api/health` — should return status

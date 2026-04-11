@@ -1,5 +1,5 @@
-// Indeed scraper — uses curl subprocess to bypass TLS fingerprinting
-import { execSync } from 'child_process';
+// Indeed scraper — uses Firecrawl for page fetching (handles Cloudflare)
+import { fetchPage } from './firecrawl-client.js';
 import { isAIJob } from './keywords.js';
 import { extractSkills } from './extract-skills.js';
 
@@ -42,8 +42,6 @@ function parseSalaryFromJob(job) {
   const isHourly = /\/(h|hr|hour|godz)/i.test(rawText);
   const hasTys = /tys\.?/i.test(rawText);
 
-  // Strip whitespace, currency symbols, unit words (PLN, mies., tys., h, etc.) and stray dots
-  // before running range regex — same approach as pracuj.js parseSalary
   const cleaned = rawText
     .replace(/\s/g, '')
     .replace(/[zł$€£]/g, '')
@@ -85,30 +83,9 @@ function parseSalaryFromJob(job) {
   return { min: null, max: null };
 }
 
-function fetchWithCurl(url) {
-  try {
-    const html = execSync(
-      `curl -s "${url}" ` +
-      `-H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" ` +
-      `-H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8" ` +
-      `-H "Accept-Language: pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7" ` +
-      `-H "Sec-CH-UA: \\"Chromium\\";v=\\"131\\", \\"Not_A Brand\\";v=\\"24\\"" ` +
-      `-H "Sec-CH-UA-Platform: \\"Windows\\"" ` +
-      `-H "Sec-Fetch-Dest: document" ` +
-      `-H "Sec-Fetch-Mode: navigate" ` +
-      `-H "Sec-Fetch-Site: none" ` +
-      `-H "Sec-Fetch-User: ?1"`,
-      { maxBuffer: 20 * 1024 * 1024, timeout: 30000, encoding: 'utf-8' }
-    );
-    return html;
-  } catch (err) {
-    return null;
-  }
-}
-
 export async function scrape(config = {}) {
   const results = [];
-  console.log('[indeed] Fetching offers...');
+  console.log('[indeed] Fetching offers via Firecrawl...');
 
   const coreQueries = [
     'AI engineer',
@@ -121,12 +98,10 @@ export async function scrape(config = {}) {
     'Claude Anthropic'
   ];
   if (config.customQuery) coreQueries.push(config.customQuery);
-  // User-specified search keywords from Profile
   for (const kw of (config.searchKeywords || [])) {
     if (!coreQueries.some(q => q.toLowerCase() === kw.toLowerCase())) coreQueries.push(kw);
   }
 
-  // Broader queries — results that fail isAIJob() get flagged for LLM classification
   const broadQueries = config.wideNet ? [
     'data engineer',
     'automation specialist',
@@ -144,14 +119,14 @@ export async function scrape(config = {}) {
 
   for (const query of queries) {
     const isBroadQuery = !coreQuerySet.has(query.toLowerCase());
-    for (let page = 0; page < PAGES_PER_QUERY; page++) {
-      const start = page * RESULTS_PER_PAGE;
+    for (let pageNum = 0; pageNum < PAGES_PER_QUERY; pageNum++) {
+      const start = pageNum * RESULTS_PER_PAGE;
       try {
         const url = `https://pl.indeed.com/jobs?q=${encodeURIComponent(query)}&l=Warszawa&sort=date&radius=25&start=${start}`;
 
-        const html = fetchWithCurl(url);
+        const html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
         if (!html) {
-          console.log(`[indeed] curl failed for "${query}" page ${page + 1}`);
+          console.log(`[indeed] Page load failed for "${query}" page ${pageNum + 1}`);
           break;
         }
 
@@ -163,7 +138,7 @@ export async function scrape(config = {}) {
             const jobResults = mosaicData.metaData?.mosaicProviderJobCardsModel?.results || [];
 
             if (jobResults.length === 0) {
-              console.log(`[indeed] No more results for "${query}" at page ${page + 1}, moving on`);
+              console.log(`[indeed] No more results for "${query}" at page ${pageNum + 1}, moving on`);
               break;
             }
 
@@ -211,18 +186,17 @@ export async function scrape(config = {}) {
             console.error(`[indeed] Error parsing mosaic data:`, err.message);
           }
         } else {
-          console.log(`[indeed] No mosaic data for "${query}" page ${page + 1}`);
+          console.log(`[indeed] No mosaic data for "${query}" page ${pageNum + 1}`);
           break;
         }
 
-        // Delay between pages
         await new Promise(r => setTimeout(r, 2000));
       } catch (err) {
-        console.error(`[indeed] Error for "${query}" page ${page + 1}:`, err.message);
+        console.error(`[indeed] Error for "${query}" page ${pageNum + 1}:`, err.message);
+        break;
       }
     }
 
-    // Delay between queries
     await new Promise(r => setTimeout(r, 2000));
   }
 

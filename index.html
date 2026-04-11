@@ -153,6 +153,16 @@
       </div>
 
       <div class="filter-group">
+        <div class="filter-group-title">Salary Range (PLN/mo)</div>
+        <div class="salary-range-inputs">
+          <input type="number" id="filterSalaryMin" class="salary-range-input" placeholder="Min" min="0" step="1000">
+          <span class="salary-range-sep">–</span>
+          <input type="number" id="filterSalaryMax" class="salary-range-input" placeholder="Max" min="0" step="1000">
+        </div>
+        <p class="hint" style="margin-top:4px;font-size:11px">Only filters jobs with listed salary</p>
+      </div>
+
+      <div class="filter-group">
         <div class="filter-group-title">Profile Filters</div>
         <div class="filter-options">
           <label><input type="checkbox" id="useProfileFilters"><span>Apply salary floor &amp; work type from profile</span></label>
@@ -418,6 +428,9 @@
         <div class="apply-header-right">
           <button class="btn-primary" id="processQueueBtn" title="Submit all approved applications">Process Approved</button>
           <button class="btn-secondary" id="applySettingsBtn" title="Configure auto-apply settings">Settings</button>
+          <button class="btn-secondary" id="dryRunBtn" title="Validate pipeline without submitting">Dry Run</button>
+          <button class="btn-secondary" id="approveAllBtn" title="Approve all ready items">Approve All</button>
+          <button class="btn-secondary" id="linkCvsBtn" title="Link existing CV PDFs to queue items">Link CVs</button>
         </div>
       </div>
 
@@ -481,44 +494,64 @@
         </div>
 
         <div class="settings-section">
-          <h3>Portal Sessions</h3>
-          <p class="hint">Log in to each portal manually — the app captures your session cookies for automation.</p>
-          <div id="sessionForms">
-            <div class="session-row" data-portal="linkedin">
-              <span class="session-portal">LinkedIn</span>
-              <span class="session-status" id="sessionStatus-linkedin">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('linkedin')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('linkedin')" style="display:none">Done</button>
+          <h3>Portal Credentials</h3>
+          <p class="hint">Stored encrypted on disk. Used to log in automatically during auto-apply.</p>
+          <div id="credentialForms">
+            <div class="credential-row" data-portal="linkedin">
+              <span class="cred-portal-name">LinkedIn</span>
+              <span class="cred-verify-icon" id="credVerify-linkedin" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('linkedin')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-linkedin" onclick="verifyCredential('linkedin')">Test</button>
             </div>
-            <div class="session-row" data-portal="pracuj.pl">
-              <span class="session-portal">Pracuj.pl</span>
-              <span class="session-status" id="sessionStatus-pracuj.pl">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('pracuj.pl')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('pracuj.pl')" style="display:none">Done</button>
+            <div class="credential-row" data-portal="pracuj.pl">
+              <span class="cred-portal-name">Pracuj.pl</span>
+              <span class="cred-verify-icon" id="credVerify-pracuj.pl" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('pracuj.pl')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-pracuj.pl" onclick="verifyCredential('pracuj.pl')">Test</button>
             </div>
-            <div class="session-row" data-portal="justjoin.it">
-              <span class="session-portal">JustJoin.it</span>
-              <span class="session-status" id="sessionStatus-justjoin.it">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('justjoin.it')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('justjoin.it')" style="display:none">Done</button>
+            <div class="credential-row" data-portal="justjoin.it">
+              <span class="cred-portal-name">JustJoin.it</span>
+              <span class="cred-verify-icon" id="credVerify-justjoin.it" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('justjoin.it')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-justjoin.it" onclick="verifyCredential('justjoin.it')">Test</button>
             </div>
-            <div class="session-row" data-portal="rocketjobs">
-              <span class="session-portal">RocketJobs</span>
-              <span class="session-status" id="sessionStatus-rocketjobs">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('rocketjobs')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('rocketjobs')" style="display:none">Done</button>
+            <div class="credential-row" data-portal="rocketjobs">
+              <span class="cred-portal-name">RocketJobs</span>
+              <span class="cred-verify-icon" id="credVerify-rocketjobs" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('rocketjobs')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-rocketjobs" onclick="verifyCredential('rocketjobs')">Test</button>
             </div>
-            <div class="session-row" data-portal="nofluffjobs">
-              <span class="session-portal">NoFluffJobs</span>
-              <span class="session-status" id="sessionStatus-nofluffjobs">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('nofluffjobs')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('nofluffjobs')" style="display:none">Done</button>
+            <div class="credential-row" data-portal="nofluffjobs">
+              <span class="cred-portal-name">NoFluffJobs</span>
+              <span class="cred-verify-icon" id="credVerify-nofluffjobs" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('nofluffjobs')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-nofluffjobs" onclick="verifyCredential('nofluffjobs')">Test</button>
             </div>
-            <div class="session-row" data-portal="indeed">
-              <span class="session-portal">Indeed</span>
-              <span class="session-status" id="sessionStatus-indeed">No session</span>
-              <button class="btn-sm btn-login-portal" onclick="startPortalLogin('indeed')">Login</button>
-              <button class="btn-sm btn-capture-session" onclick="capturePortalSession('indeed')" style="display:none">Done</button>
+            <div class="credential-row" data-portal="indeed">
+              <span class="cred-portal-name">Indeed</span>
+              <span class="cred-verify-icon" id="credVerify-indeed" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('indeed')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-indeed" onclick="verifyCredential('indeed')">Test</button>
+            </div>
+            <div class="credential-row" data-portal="bulldogjob">
+              <span class="cred-portal-name">BulldogJob</span>
+              <span class="cred-verify-icon" id="credVerify-bulldogjob" title=""></span>
+              <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
+              <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
+              <button class="btn-sm btn-save-cred" onclick="saveCredential('bulldogjob')">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-bulldogjob" onclick="verifyCredential('bulldogjob')">Test</button>
             </div>
           </div>
         </div>
@@ -567,6 +600,18 @@
   </div><!-- /main-content -->
 
   <script src="data/source-logos.js"></script>
-  <script src="app.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/scoring.js"></script>
+  <script src="js/profile.js"></script>
+  <script src="js/filters.js"></script>
+  <script src="js/rendering.js"></script>
+  <script src="js/modal.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/actions.js"></script>
+  <script src="js/notifications.js"></script>
+  <script src="js/scrape.js"></script>
+  <script src="js/autoapply.js"></script>
+  <script src="js/init.js"></script>
 </body>
 </html>

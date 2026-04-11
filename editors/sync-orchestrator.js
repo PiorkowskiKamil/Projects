@@ -86,7 +86,7 @@ export async function pushToPortal(portal, profile, fields, getCredentials, getB
   const validFields = fields.filter(f => portalFields.push.includes(f));
   if (!validFields.length) throw new Error(`Portal ${portal} does not support pushing these fields`);
 
-  const browser = await getBrowser();
+  const browser = await getBrowser(portal);
   const editor = getEditor(portal, creds, browser);
   if (!editor) throw new Error(`No editor module for ${portal}`);
 
@@ -109,7 +109,7 @@ export async function pullFromPortal(portal, getCredentials, getBrowser) {
   const creds = getCredentials(portal);
   if (!creds) throw new Error(`No credentials for ${portal}`);
 
-  const browser = await getBrowser();
+  const browser = await getBrowser(portal);
   const editor = getEditor(portal, creds, browser);
   if (!editor) throw new Error(`No editor module for ${portal}`);
 
@@ -135,7 +135,7 @@ export async function uploadCVToPortal(portal, pdfPath, getCredentials, getBrows
   const portalFields = getPortalFields(portal);
   if (!portalFields.upload) throw new Error(`Portal ${portal} does not support CV upload`);
 
-  const browser = await getBrowser();
+  const browser = await getBrowser(portal);
   const editor = getEditor(portal, creds, browser);
   if (!editor) throw new Error(`No editor module for ${portal}`);
 

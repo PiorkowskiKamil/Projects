@@ -1,9 +1,10 @@
 /**
- * Extracted scoring logic from app.js for unit testing.
+ * Extracted scoring logic from js/scoring.js for unit testing.
  *
- * app.js is a browser script with no ES module exports, so we re-implement
- * the pure computation here.  Any change to computeMatchScore() in app.js
- * must be mirrored here.
+ * js/scoring.js is a browser script with globals (profile, jobs), so we
+ * re-implement the pure computation functions here.  Any change to
+ * computeMatchScore() or detectOutsourcing() in js/scoring.js must be
+ * mirrored here.
  */
 
 // ── CEFR rank helper ────────────────────────────────────────────────────────
@@ -145,4 +146,65 @@ export function computeMatchScore(job, profile) {
   if (boosted) score += 10;
 
   return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+// ── detectOutsourcing (mirrored from js/scoring.js) ─────────────────────────
+
+const KNOWN_OUTSOURCING_FIRMS = new Set([
+  'hays', 'randstad', 'adecco', 'manpower', 'manpowergroup', 'michael page',
+  'robert half', 'kelly services', 'gi group', 'synergie', 'page personnel',
+  'hudson', 'harvey nash', 'modis', 'experis', 'sprint', 'staffigo',
+  'devire', 'antal', 'grafton recruitment', 'cpl', 'otto workforce',
+  'job impulse', 'praca.pl', 'golden line', 'it kontrakt', 'sii',
+  'luxoft', 'epam', 'infosys', 'wipro', 'tcs', 'hcl', 'cognizant',
+  'capgemini', 'accenture', 'atos', 'dxc technology', 'globant',
+  'endava', 'n-ix', 'intellias', 'sigma software', 'ciklum',
+  'stefanini', 'softserve', 'modus create', 'nearform',
+  'teamquest', 'sollers consulting', 'it talents', 'talent place',
+  'people force', 'natek', 'brunel', 'computer futures', 'hitachi vantara',
+  'req recruitment', 'it contracting', 'talent alpha',
+]);
+
+const OUTSOURCING_NAME_PATTERNS = [
+  /outsourc/i, /staffing/i, /recruitment/i, /rekrutac/i,
+  /consulting group/i, /body ?leasing/i, /staff ?augmentation/i,
+  /talent ?acqui/i, /hr ?partner/i, /personnel/i,
+];
+
+const OUTSOURCING_DESC_PATTERNS = [
+  /for (our|a) client/i, /dla (naszego|swojego) klienta/i,
+  /on behalf of/i, /w imieniu/i,
+  /body ?leasing/i, /staff ?augmentation/i,
+  /outsourcing/i, /we are (looking|searching|hiring) for our client/i,
+  /szukamy .* dla (naszego )?klienta/i,
+  /undisclosed client/i, /confidential client/i,
+  /rekrutujemy dla/i,
+];
+
+export function detectOutsourcing(job) {
+  const company = (job.company || '').toLowerCase().trim();
+  const desc = (job.description || '').toLowerCase();
+
+  if (!company && !desc) return { isOutsourcing: false };
+
+  if (KNOWN_OUTSOURCING_FIRMS.has(company)) return { isOutsourcing: true, confidence: 'high', reason: 'known firm' };
+  for (const firm of KNOWN_OUTSOURCING_FIRMS) {
+    if (company.includes(firm) || firm.includes(company)) {
+      return { isOutsourcing: true, confidence: 'high', reason: 'known firm' };
+    }
+  }
+
+  for (const pattern of OUTSOURCING_NAME_PATTERNS) {
+    if (pattern.test(company)) {
+      return { isOutsourcing: true, confidence: 'medium', reason: 'name pattern' };
+    }
+  }
+
+  if (desc.length > 50) {
+    const matches = OUTSOURCING_DESC_PATTERNS.filter(p => p.test(desc));
+    if (matches.length >= 2) return { isOutsourcing: true, confidence: 'high', reason: 'description' };
+    if (matches.length === 1) return { isOutsourcing: true, confidence: 'low', reason: 'description hint' };
+  }
+
+  return { isOutsourcing: false };
 }

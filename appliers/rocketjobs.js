@@ -53,10 +53,17 @@ export class RocketJobsApplier extends BaseApplier {
 
     await this.humanDelay(2000, 3000);
 
+    // RocketJobs may redirect to an external company application page
     if (this.isExternalRedirect(page.url(), this.portalDomain)) {
-      throw new ApplyError(`External redirect: ${page.url()}`, {
-        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'external'
-      });
+      const currentUrl = page.url();
+      console.log(`[rocketjobs] External redirect to ${currentUrl} — pre-fetching via Firecrawl`);
+      const prefetch = await this.prefetchWithFirecrawl(currentUrl);
+      if (prefetch.success) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+        console.log(`[rocketjobs] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
+      }
+      await this.fillExternalForm(page, queueItem);
+      return; // fillExternalForm handles fields and CV upload
     }
 
     // Fill form fields (similar to JustJoin)
@@ -77,13 +84,34 @@ export class RocketJobsApplier extends BaseApplier {
     }, queueItem.profile || {}, this.credentials.email);
 
     if (queueItem.coverLetter) {
-      await page.evaluate((cl) => {
-        const ta = document.querySelector('textarea');
-        if (ta) {
-          ta.value = cl;
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      }, queueItem.coverLetter);
+      const coverEl = await this.findElement(page, [
+        'textarea[name*="message"]',
+        'textarea[name*="cover"]',
+        'textarea[placeholder*="wiadomość"]',
+        'textarea[placeholder*="message"]',
+        'textarea[placeholder*="cover"]',
+      ], 'rocketjobs-cover-letter');
+
+      if (coverEl) {
+        await coverEl.click();
+        await coverEl.evaluate(el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+        await coverEl.type(queueItem.coverLetter, { delay: 10 });
+      } else {
+        // Fallback: find textarea by nearby label text
+        await page.evaluate((cl) => {
+          const textareas = Array.from(document.querySelectorAll('textarea'));
+          const field = textareas.find(t => {
+            const label = t.closest('div,section,form')?.querySelector('label')?.textContent?.toLowerCase() || '';
+            const ph = (t.placeholder || '').toLowerCase();
+            return label.includes('wiadomość') || label.includes('message') ||
+                   label.includes('cover') || ph.includes('wiadomość') || ph.includes('message');
+          });
+          if (field) {
+            field.value = cl;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }, queueItem.coverLetter);
+      }
     }
   }
 

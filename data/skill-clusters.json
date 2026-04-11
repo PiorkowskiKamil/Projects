@@ -10,17 +10,13 @@
     "3d": [
       "3d"
     ],
-    "adobe creative suite": [
+    "adobe creative cloud": [
       "adobe",
       "adobe after effects",
+      "adobe firefly",
       "adobe illustrator",
       "adobe photoshop",
       "pakiet adobe creative cloud"
-    ],
-    "agile": [
-      "agile",
-      "scrum",
-      "kanban"
     ],
     "ai": [
       "ai",
@@ -30,41 +26,32 @@
       "ai architectures",
       "ai concepts",
       "ai flows",
+      "ai gateway",
       "ai services and apis",
       "ai tools",
-      "ai – github copilot, chatgpt, claude, ll",
+      "ai tools for hr",
+      "ai – github copilot",
+      "chatgpt",
+      "claude",
+      "ll",
       "ai/ml",
       "artificial-intelligence",
       "agentic ai",
       "agentic ai / ai assistants",
       "agentic process automation",
       "genai",
+      "genai models",
       "generative ai",
       "generativeai"
     ],
-    "airflow": [
+    "agile": [
+      "agile",
+      "kanban",
+      "scrum"
+    ],
+    "apache airflow": [
       "airflow",
-      "apache airflow",
-      "cloud composer",
-      "google cloud composer"
-    ],
-    "analytics": [
-      "analityka (google analytics, hotjar)",
-      "analiza danych",
-      "analytics",
-      "data analysis",
-      "data analytics",
-      "google analytics",
-      "network analytics"
-    ],
-    "android": [
-      "android"
-    ],
-    "angular": [
-      "angular"
-    ],
-    "ansible": [
-      "ansible"
+      "apache airflow"
     ],
     "apache beam": [
       "apache beam"
@@ -76,29 +63,32 @@
     "apache spark": [
       "apache spark",
       "spark",
+      "pyspark",
       "spark sql",
-      "sparksql",
-      "pyspark"
+      "sparksql"
     ],
     "api": [
       "api",
-      "api testing",
-      "openai api",
       "rest api",
-      "rest"
+      "soap"
+    ],
+    "api testing": [
+      "api testing",
+      "postman",
+      "soapui",
+      "swagger"
     ],
     "appium": [
       "appium"
     ],
-    "architecture": [
-      "architecture",
-      "architektura it (api, mikroserwisy, integracje)",
-      "enterprise architect",
-      "software architecture"
+    "angular": [
+      "angular"
     ],
-    "asp.net": [
-      "asp.net",
-      "blazor"
+    "ansible": [
+      "ansible"
+    ],
+    "android": [
+      "android"
     ],
     "aws": [
       "aws",
@@ -123,30 +113,18 @@
       "azure sdk",
       "azure storage",
       "azure virtual desktop",
-      "microsoft azure",
-      "microsoft azure cloud"
-    ],
-    "b2b marketing": [
-      "b2b marketing",
-      "sprzedaż b2b",
-      "sprzedaż konsultacyjna",
-      "sprzedaż usług it"
+      "ms azure"
     ],
     "bash": [
       "bash",
-      "powershell"
-    ],
-    "big data": [
-      "big data",
-      "big data architecture"
+      "bash scripting"
     ],
     "bigquery": [
       "bigquery",
-      "bigquery,",
-      "google bigquery"
+      "bigquery,"
     ],
-    "bing ads": [
-      "bing ads"
+    "blazor": [
+      "blazor"
     ],
     "blockchain": [
       "blockchain"
@@ -159,57 +137,38 @@
       "bpmn",
       "business process modeling notation (bpmn)"
     ],
-    "branding": [
-      "branding"
-    ],
     "business analysis": [
       "business analysis",
       "business-analyst",
-      "analiza biznesowa"
+      "analiza biznesowa",
+      "analiza problemów biznesowych"
     ],
     "business intelligence": [
+      "business intelligence",
       "business-intelligence"
     ],
-    "canvas": [
-      "canvas apps"
+    "canvas apps": [
+      "canvas apps",
+      "power apps"
     ],
     "canva": [
       "canva"
     ],
-    "cdp": [
-      "cdp",
-      "narzędzia klasy ma/cdp"
+    "capcut": [
+      "capcut"
     ],
-    "celery": [
-      "celery",
-      "sidekiq"
-    ],
-    "chatgpt": [
-      "chatgpt",
-      "claude ai",
-      "claude"
-    ],
-    "ci/cd": [
-      "ci/cd",
-      "ci/cd & golden paths"
-    ],
-    "cloud": [
+    "cloud computing": [
       "cloud",
-      "cloud computing"
-    ],
-    "cloud dataflow": [
+      "cloud computing",
+      "cloud composer",
       "cloud dataflow",
-      "dataflow",
       "cloud run",
-      "google cloud run"
+      "cloud storage"
     ],
-    "collaboration": [
-      "collaboration",
-      "collaboration with dev"
-    ],
-    "communication": [
-      "communication skills",
-      "skuteczna komunikacja"
+    "claude": [
+      "claude",
+      "claude ai",
+      "claude code"
     ],
     "computer vision": [
       "computer vision",
@@ -219,36 +178,25 @@
       "confluence",
       "atlassian confluence"
     ],
-    "content marketing": [
-      "content marketing",
-      "copywriting"
-    ],
-    "coordination": [
-      "coordination"
-    ],
-    "copilot": [
-      "copilot",
-      "github copilot"
-    ],
-    "crm": [
-      "crm"
-    ],
     "css": [
       "css",
-      "css3",
-      "scss"
+      "css3"
     ],
     "cypress": [
       "cypress"
     ],
+    "data analysis": [
+      "data analysis",
+      "data analytics",
+      "analytics",
+      "analityka (google analytics, hotjar)"
+    ],
     "data engineering": [
       "data engineering"
     ],
-    "data migration": [
-      "data migration"
-    ],
     "data modeling": [
-      "data modeling"
+      "data modeling",
+      "data modelling"
     ],
     "data pipelines": [
       "data pipelines"
@@ -261,8 +209,7 @@
     ],
     "data visualization": [
       "data visualization",
-      "looker studio",
-      "tableau"
+      "data visualisation"
     ],
     "data warehouse": [
       "data warehouse",
@@ -272,47 +219,23 @@
       "databricks",
       "azure databricks"
     ],
-    "dataverse": [
-      "dataverse"
-    ],
-    "ddd": [
-      "ddd"
-    ],
-    "deep learning": [
-      "deep learning",
-      "dl"
+    "delta lake": [
+      "delta lake"
     ],
     "design patterns": [
       "design patterns"
     ],
-    "devexpress": [
-      "devexpress"
-    ],
     "devops": [
       "devops",
-      "devops tools"
+      "devops tools",
+      "ci/cd",
+      "ci/cd & golden paths"
     ],
     "django": [
       "django"
     ],
     "docker": [
       "docker"
-    ],
-    "e-commerce": [
-      "e-commerce"
-    ],
-    "email marketing": [
-      "e-mail marketing"
-    ],
-    "embeddings": [
-      "embeddings"
-    ],
-    "english": [
-      "english",
-      "en"
-    ],
-    "entity resolution": [
-      "entity resolution"
     ],
     "etl": [
       "etl",
@@ -324,19 +247,12 @@
       "microsoft excel",
       "ms excel"
     ],
-    "fastapi": [
-      "fast api",
-      "fastapi"
-    ],
     "figma": [
       "figma"
     ],
-    "finops": [
-      "finops"
-    ],
-    "firewall": [
-      "firewall",
-      "firewalls"
+    "fastapi": [
+      "fast api",
+      "fastapi"
     ],
     "flask": [
       "flask",
@@ -345,52 +261,30 @@
     "flink": [
       "flink"
     ],
-    "forecasting": [
-      "forecasting"
-    ],
-    "french": [
-      "french"
-    ],
-    "frontend": [
-      "frontend"
-    ],
-    "fullstack": [
-      "fullstack"
-    ],
     "gcp": [
       "gcp",
-      "google cloud platform"
+      "google cloud",
+      "google cloud platform",
+      "google cloud run"
     ],
     "gemini": [
       "gemini"
     ],
     "git": [
       "git",
-      "git-based workflows & automation"
-    ],
-    "github": [
+      "git-based workflows & automation",
       "github",
-      "github actions"
-    ],
-    "gitlab": [
-      "gitlab"
-    ],
-    "gitops": [
+      "github actions",
+      "github copilot",
+      "gitlab",
       "gitops"
     ],
     "go": [
       "go",
       "golang"
     ],
-    "google ads": [
-      "google ads",
-      "search ads 360"
-    ],
-    "graphrag": [
-      "graphrag"
-    ],
-    "growth strategy": [
-      "growth strategy"
+    "grafana": [
+      "grafana"
     ],
     "hadoop": [
       "hadoop"
@@ -408,22 +302,6 @@
     "hugging face": [
       "hugging face"
     ],
-    "iac": [
-      "iac"
-    ],
-    "iam": [
-      "iam"
-    ],
-    "informatica": [
-      "informatica"
-    ],
-    "ios": [
-      "ios"
-    ],
-    "iot": [
-      "iot",
-      "iiot"
-    ],
     "java": [
       "java"
     ],
@@ -436,71 +314,51 @@
     ],
     "jira": [
       "jira",
-      "atlassian jira",
-      "zephyr"
+      "atlassian jira"
     ],
     "json": [
       "json"
+    ],
+    "keras": [
+      "keras"
     ],
     "kubernetes": [
       "k8s",
       "kubernetes",
       "kubernates"
     ],
-    "kotlin": [
-      "kotlin"
-    ],
     "langchain": [
       "langchain",
       "langchain / langflow"
     ],
-    "large language models": [
-      "large language models",
-      "llm"
+    "llamaindex": [
+      "llamaindex"
     ],
-    "linkedin": [
-      "linkedin",
-      "linkedin ads"
+    "llm": [
+      "llm",
+      "large language models"
     ],
     "linux": [
       "linux",
       "linux (debian)",
       "rhel"
     ],
-    "liquid": [
-      "liquid"
-    ],
-    "looker studio": [
+    "looker": [
+      "looker",
       "looker studio"
     ],
     "machine learning": [
       "machine learning",
       "ml",
       "ml/ai",
+      "pembelajaran mesin",
       "uczenie maszynowe"
     ],
     "make": [
-      "make",
-      "zapier",
-      "n8n"
-    ],
-    "manual testing": [
-      "manual testing"
+      "make"
     ],
     "mapreduce": [
       "mapreduce"
-    ],
-    "marketing": [
-      "marketing",
-      "digital marketing",
-      "performance marketing",
-      "paid social"
-    ],
-    "material design": [
-      "material design"
-    ],
-    "mathematical modeling": [
-      "mathematical modeling"
     ],
     "matplotlib": [
       "matplotlib"
@@ -508,15 +366,8 @@
     "maven": [
       "maven"
     ],
-    "mcp": [
-      "mcp",
-      "fastmcp"
-    ],
     "mendix": [
       "mendix"
-    ],
-    "meta ads": [
-      "meta ads"
     ],
     "microsoft fabric": [
       "microsoft fabric",
@@ -529,25 +380,18 @@
     "microsoft teams": [
       "microsoft teams"
     ],
-    "microservices": [
-      "microservices"
+    "microsoft copilot studio": [
+      "microsoft copilot studio"
     ],
-    "mlflow": [
-      "mlflow"
+    "midjourney": [
+      "midjourney"
     ],
-    "mlops": [
-      "mlops"
-    ],
-    "mobile testing": [
-      "mobile testing"
+    "miro": [
+      "miro"
     ],
     "mongodb": [
       "mongodb",
       "mongodb/oracledb"
-    ],
-    "motion design": [
-      "motion design",
-      "montaż wideo"
     ],
     "mysql": [
       "mysql"
@@ -571,14 +415,11 @@
     ],
     "openai": [
       "openai",
-      "openai codex",
-      "gpt-40"
+      "openai api",
+      "openai codex"
     ],
     "orm": [
       "orm"
-    ],
-    "outbound": [
-      "outbound"
     ],
     "pandas": [
       "pandas"
@@ -586,58 +427,23 @@
     "php": [
       "php"
     ],
-    "pinterest ads": [
-      "pinterest ads"
-    ],
-    "playwright": [
-      "playwright"
-    ],
-    "polish": [
-      "polish",
-      "pl"
-    ],
     "postgresql": [
       "postgresql"
-    ],
-    "postman": [
-      "postman",
-      "swagger",
-      "soapui"
-    ],
-    "power apps": [
-      "power apps",
-      "canvas apps"
-    ],
-    "power automate": [
-      "power automate"
     ],
     "power bi": [
       "power bi"
     ],
+    "power automate": [
+      "power automate"
+    ],
     "power platform": [
       "power platform"
     ],
-    "product management": [
-      "product management",
-      "product owner",
-      "product-management"
+    "powershell": [
+      "powershell"
     ],
-    "programming": [
-      "programowanie"
-    ],
-    "prompt engineering": [
-      "prompt engineering"
-    ],
-    "project management": [
-      "project management",
-      "project-manager",
-      "zarządzanie projektami"
-    ],
-    "pyarrow": [
+    "pydantic": [
       "pydantic"
-    ],
-    "pyspike": [
-      "pyspark"
     ],
     "pytorch": [
       "pytorch"
@@ -649,27 +455,9 @@
       "pyton",
       "pyhon"
     ],
-    "qa": [
-      "qa",
-      "qa engineer"
-    ],
-    "rabbitmq": [
-      "rabbitmq"
-    ],
-    "rag": [
-      "rag"
-    ],
-    "rails": [
-      "rails",
-      "ruby on rails",
-      "ror"
-    ],
     "react": [
       "react",
       "react native"
-    ],
-    "reddit": [
-      "reddit"
     ],
     "redis": [
       "redis"
@@ -677,104 +465,62 @@
     "redux": [
       "redux"
     ],
-    "regression analysis": [
-      "understanding of regression analysis"
-    ],
-    "requirements": [
-      "defining product requirements"
-    ],
     "rest": [
-      "rest",
-      "soap"
-    ],
-    "rfp": [
-      "rfp (request of proposal)"
-    ],
-    "risk": [
-      "risk",
-      "ryzyko"
-    ],
-    "roi": [
-      "roi"
-    ],
-    "rpa": [
-      "rpa",
-      "automation",
-      "automation / robotics",
-      "process automation",
-      "workflow automation"
+      "rest"
     ],
     "ruby": [
       "ruby"
     ],
-    "russian": [
-      "russian"
+    "ruby on rails": [
+      "ruby on rails",
+      "ror",
+      "rails"
     ],
-    "s/4hana": [
-      "s/4hana"
+    "rpa": [
+      "rpa"
     ],
-    "saas": [
-      "saas"
-    ],
-    "salesforce": [
-      "salesforce"
+    "rust": [
+      "rust"
     ],
     "sap": [
       "sap",
       "sap btp",
-      "sap/apo"
-    ],
-    "sas": [
-      "sas"
+      "sap/apo",
+      "s/4hana"
     ],
     "scala": [
       "scala"
     ],
-    "sdlc": [
-      "sdlc"
-    ],
-    "security": [
-      "security",
-      "security & access control"
+    "scikit-learn": [
+      "scikit"
     ],
     "selenium": [
       "selenium"
     ],
-    "seo": [
-      "seo"
-    ],
     "servicenow": [
       "servicenow"
     ],
-    "snapchat": [
-      "snapchat"
+    "shopify": [
+      "shopify"
     ],
     "snowflake": [
       "snowflake"
     ],
-    "social media": [
-      "social media"
-    ],
     "solidity": [
       "solidity"
     ],
-    "sourcing": [
-      "sourcing"
+    "sql": [
+      "sql",
+      "ms sql"
+    ],
+    "sql server": [
+      "sql server"
+    ],
+    "sqlalchemy": [
+      "sqlalchemy"
     ],
     "stable diffusion": [
       "stable diffusion"
-    ],
-    "stakeholder management": [
-      "stakeholder management"
-    ],
-    "statistical modeling": [
-      "statistical modeling",
-      "practical experience in statistical modelling"
-    ],
-    "statistics": [
-      "degree in statistics",
-      "applied",
-      "practical experience in statistics"
     ],
     "streamlit": [
       "streamlit"
@@ -785,13 +531,6 @@
     "talend": [
       "talend"
     ],
-    "team leadership": [
-      "team leadership",
-      "team management"
-    ],
-    "teamcity": [
-      "teamcity"
-    ],
     "tensorflow": [
       "tensorflow"
     ],
@@ -801,40 +540,26 @@
     "terraform": [
       "terraform"
     ],
-    "test automation": [
-      "test automation"
-    ],
     "testing": [
       "testing",
-      "web app testing"
+      "manual testing",
+      "test automation",
+      "web app testing",
+      "mobile testing",
+      "qa",
+      "qa engineer"
     ],
     "testrail": [
       "testrail"
     ],
-    "tiktok ads": [
-      "tiktok ads"
-    ],
     "typescript": [
       "typescript"
-    ],
-    "ukrainian": [
-      "ukrainian"
-    ],
-    "uml": [
-      "uml"
     ],
     "unreal engine": [
       "unreal engine"
     ],
-    "user stories": [
-      "user stories"
-    ],
-    "ux/ui": [
-      "ux/ui"
-    ],
-    "vector database": [
-      "vector database",
-      "delta lake"
+    "vue.js": [
+      "vue.js"
     ],
     "vertex ai": [
       "vertex ai"
@@ -842,22 +567,16 @@
     "visual studio": [
       "visual studio"
     ],
-    "vue.js": [
-      "vue.js"
-    ],
-    "wcag": [
-      "wcag"
-    ],
-    "webcon": [
-      "webcon"
-    ],
     "wordpress": [
       "wordpress"
     ],
-    "youtube ads": [
-      "youtube ads"
+    "zapier": [
+      "zapier"
+    ],
+    "zephyr": [
+      "zephyr"
     ]
   },
-  "generatedAt": "2026-04-04T11:53:04.935Z",
-  "skillHash": "369a19a0f951cc4f2e638bc469ac4c4b"
+  "generatedAt": "2026-04-04T18:11:38.483Z",
+  "skillHash": "dd06d7b2a371cfe4fa6245eca2e625fb"
 }

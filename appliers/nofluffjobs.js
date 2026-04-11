@@ -55,10 +55,17 @@ export class NoFluffJobsApplier extends BaseApplier {
 
     await this.humanDelay(2000, 3000);
 
+    // NoFluffJobs may redirect to an external company application page
     if (this.isExternalRedirect(page.url(), this.portalDomain)) {
-      throw new ApplyError(`External redirect: ${page.url()}`, {
-        portal: this.portal, retryable: false, requiresHuman: true, errorType: 'external'
-      });
+      const currentUrl = page.url();
+      console.log(`[nofluffjobs] External redirect to ${currentUrl} — pre-fetching via Firecrawl`);
+      const prefetch = await this.prefetchWithFirecrawl(currentUrl);
+      if (prefetch.success) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+        console.log(`[nofluffjobs] Firecrawl pre-fetch succeeded — ${prefetch.formFields.length} form fields mapped`);
+      }
+      await this.fillExternalForm(page, queueItem);
+      return; // fillExternalForm handles fields and CV upload
     }
 
     // NoFluffJobs may ask for salary expectations
@@ -75,20 +82,40 @@ export class NoFluffJobsApplier extends BaseApplier {
       });
     }, queueItem.profile || {});
 
-    // Fill cover letter / message
+    // Fill cover letter / message — find by label context, not generic textarea index
     if (queueItem.coverLetter) {
-      await page.evaluate((cl) => {
-        const textareas = Array.from(document.querySelectorAll('textarea'));
-        const field = textareas.find(t => {
-          const label = t.closest('div')?.querySelector('label')?.textContent?.toLowerCase() || '';
-          return label.includes('message') || label.includes('cover') || label.includes('wiadomość') || !t.value;
-        });
-        if (field) {
-          field.value = cl;
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      }, queueItem.coverLetter);
-      console.log('[nofluffjobs] Cover letter filled');
+      const coverEl = await this.findElement(page, [
+        'textarea[name*="message"]',
+        'textarea[name*="cover"]',
+        'textarea[placeholder*="wiadomość"]',
+        'textarea[placeholder*="message"]',
+        'textarea[placeholder*="cover"]',
+      ], 'nofluffjobs-cover-letter');
+
+      if (coverEl) {
+        await coverEl.click();
+        await coverEl.evaluate(el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+        await coverEl.type(queueItem.coverLetter, { delay: 10 });
+        console.log('[nofluffjobs] Cover letter filled');
+      } else {
+        // Fallback: find by nearby label text
+        const filled = await page.evaluate((cl) => {
+          const textareas = Array.from(document.querySelectorAll('textarea'));
+          const field = textareas.find(t => {
+            const label = t.closest('div,section,form')?.querySelector('label')?.textContent?.toLowerCase() || '';
+            const ph = (t.placeholder || '').toLowerCase();
+            return label.includes('wiadomość') || label.includes('message') ||
+                   label.includes('cover') || ph.includes('wiadomość') || ph.includes('message');
+          });
+          if (field) {
+            field.value = cl;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+          }
+          return false;
+        }, queueItem.coverLetter);
+        if (filled) console.log('[nofluffjobs] Cover letter filled (fallback)');
+      }
     }
 
     // Check consent checkboxes

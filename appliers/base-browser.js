@@ -1,11 +1,36 @@
 // BaseBrowserAutomation — shared Puppeteer utilities for appliers and profile editors.
 // Both BaseApplier (appliers/base.js) and BaseProfileEditor (editors/base-editor.js) extend this.
-import { mkdirSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ERRORS_DIR = join(__dirname, '..', 'data', 'errors');
+const CAPTCHA_LOG_PATH = join(__dirname, '..', 'data', 'captcha-log.json');
+
+// ── CAPTCHA telemetry ─────────────────────────────────────────
+
+function loadCaptchaLog() {
+  try { return JSON.parse(readFileSync(CAPTCHA_LOG_PATH, 'utf-8')); }
+  catch { return {}; }
+}
+
+function saveCaptchaLog(log) {
+  try { writeFileSync(CAPTCHA_LOG_PATH, JSON.stringify(log, null, 2)); }
+  catch { /* non-fatal */ }
+}
+
+export function recordCaptchaEvent(portal, captchaType) {
+  const log = loadCaptchaLog();
+  if (!log[portal]) log[portal] = {};
+  const key = captchaType;
+  log[portal][key] = (log[portal][key] || 0) + 1;
+  saveCaptchaLog(log);
+}
+
+export function getCaptchaStats() {
+  return loadCaptchaLog();
+}
 
 // Base URL for the local API server.  Override via APP_BASE_URL env var.
 const APP_BASE_URL = process.env.APP_BASE_URL || 'http://localhost:3000';
@@ -135,40 +160,124 @@ export class BaseBrowserAutomation {
 
   // ── Detection utilities ─────────────────────────────────────
 
-  /** Detect CAPTCHA on the page (hCaptcha, reCAPTCHA v2/v3, generic). */
+  /**
+   * Detect CAPTCHA on the page and classify it.
+   *
+   * Returns { type, requiresHuman } where type is one of:
+   *   'none'                 — no CAPTCHA detected
+   *   'recaptcha-v2'         — reCAPTCHA v2 visible checkbox/image challenge
+   *   'recaptcha-v2-invisible' — reCAPTCHA v2 with data-size="invisible" (auto-triggers)
+   *   'recaptcha-v3'         — reCAPTCHA v3 (truly invisible, score-based, no user action)
+   *   'hcaptcha'             — hCaptcha visible challenge
+   *   'hcaptcha-invisible'   — hCaptcha with data-size="invisible"
+   *   'generic'              — unknown CAPTCHA element or text clue
+   *
+   * requiresHuman is true only for v2 visible and hcaptcha visible.
+   */
   async detectCaptcha(page) {
     return page.evaluate(() => {
-      const captchaSelectors = [
-        'iframe[src*="captcha"]',
-        'iframe[src*="recaptcha"]',
-        'iframe[src*="hcaptcha"]',
-        '.g-recaptcha',
-        '#captcha',
-        '[data-captcha]',
-        '[data-sitekey]'   // reCAPTCHA v3 widget root
-      ];
-      for (const sel of captchaSelectors) {
-        if (document.querySelector(sel)) return true;
+      const scripts = Array.from(document.scripts).map(s => s.src || '');
+
+      // reCAPTCHA v3: script contains render= param but NO visible .g-recaptcha widget.
+      // grecaptcha.execute() is the v3 API — it fires silently without user interaction.
+      const hasV3Script = scripts.some(src =>
+        src.includes('recaptcha/api.js') && src.includes('render=')
+      );
+
+      // .g-recaptcha widget (v2 family — may be visible or invisible)
+      const v2Widget = document.querySelector('.g-recaptcha');
+      if (v2Widget) {
+        const size = (v2Widget.getAttribute('data-size') || '').toLowerCase();
+        if (size === 'invisible') {
+          // Invisible v2: auto-triggers on form submit, no checkbox shown to user
+          return { type: 'recaptcha-v2-invisible', requiresHuman: false };
+        }
+        return { type: 'recaptcha-v2', requiresHuman: true };
       }
-      const text = document.body?.innerText?.toLowerCase() || '';
-      return text.includes('security verification') ||
-             text.includes("prove you're not a robot") ||
-             text.includes('weryfikacja bezpieczeństwa');
+
+      // reCAPTCHA v3: no widget element, but v3 script present OR iframe challenge loaded
+      const recaptchaIframe = document.querySelector('iframe[src*="recaptcha/api2"]') ||
+                              document.querySelector('iframe[src*="recaptcha"][src*="bframe"]');
+      if (recaptchaIframe) {
+        // An api2 iframe means a v2 challenge was triggered (e.g. by a v2-invisible that failed)
+        return { type: 'recaptcha-v2', requiresHuman: true };
+      }
+      if (hasV3Script) {
+        return { type: 'recaptcha-v3', requiresHuman: false };
+      }
+
+      // hCaptcha
+      const hcaptchaIframe = document.querySelector('iframe[src*="hcaptcha.com"]');
+      const hcaptchaWidget = document.querySelector('[data-hcaptcha-widget-id], .h-captcha');
+      if (hcaptchaIframe || hcaptchaWidget) {
+        const widgetEl = hcaptchaWidget || hcaptchaIframe?.closest('[class*="captcha"]');
+        const size = (widgetEl?.getAttribute('data-size') || '').toLowerCase();
+        if (size === 'invisible') {
+          return { type: 'hcaptcha-invisible', requiresHuman: false };
+        }
+        // iframe title 'widget' (vs 'checkbox') indicates passive/invisible mode
+        if (hcaptchaIframe) {
+          const title = (hcaptchaIframe.getAttribute('title') || '').toLowerCase();
+          if (title.includes('widget') && !title.includes('checkbox')) {
+            return { type: 'hcaptcha-invisible', requiresHuman: false };
+          }
+        }
+        return { type: 'hcaptcha', requiresHuman: true };
+      }
+
+      // Generic fallback
+      const hasCaptchaEl = document.querySelector('#captcha, [data-captcha], [name*="captcha"]');
+      const bodyText = document.body?.innerText?.toLowerCase() || '';
+      const hasTextClue = bodyText.includes('security verification') ||
+                          bodyText.includes("prove you're not a robot") ||
+                          bodyText.includes('weryfikacja bezpieczeństwa') ||
+                          bodyText.includes('complete the captcha');
+      if (hasCaptchaEl || hasTextClue) return { type: 'generic', requiresHuman: true };
+
+      return { type: 'none', requiresHuman: false };
     });
+  }
+
+  // ── Selector utilities ──────────────────────────────────────
+
+  /**
+   * Try each selector in order and return the first matching element.
+   * If none match, saves a screenshot and returns null.
+   * @param {import('puppeteer').Page} page
+   * @param {string[]} selectors
+   * @param {string} [description] - used in screenshot filename on failure
+   * @returns {Promise<import('puppeteer').ElementHandle|null>}
+   */
+  async findElement(page, selectors, description = '') {
+    for (const sel of selectors) {
+      const el = await page.$(sel);
+      if (el) return el;
+    }
+    await this.screenshotOnError(page, `missing-${description}`);
+    return null;
   }
 
   // ── Error handling ──────────────────────────────────────────
 
-  /** Take a full-page screenshot on error and return its path (or null). */
-  async captureError(page, prefix) {
+  /**
+   * Save a full-page screenshot to data/errors/ with timestamp + context in filename.
+   * Non-fatal — never throws.
+   */
+  async screenshotOnError(page, context = 'error') {
     try {
       mkdirSync(ERRORS_DIR, { recursive: true });
-      const filename = `${prefix}-${Date.now()}.png`;
+      const safe = context.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+      const filename = `${safe}-${Date.now()}.png`;
       const filepath = join(ERRORS_DIR, filename);
       await page.screenshot({ path: filepath, fullPage: true });
       return filepath;
     } catch {
       return null;
     }
+  }
+
+  /** Take a full-page screenshot on error and return its path (or null). */
+  async captureError(page, prefix) {
+    return this.screenshotOnError(page, prefix);
   }
 }

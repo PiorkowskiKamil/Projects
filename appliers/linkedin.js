@@ -1,5 +1,6 @@
 // LinkedIn Easy Apply applier
 import { BaseApplier, ApplyError } from './base.js';
+import { APP_BASE_URL } from './base-browser.js';
 
 export class LinkedInApplier extends BaseApplier {
   constructor(portal, credentials, browser) {
@@ -170,8 +171,17 @@ export class LinkedInApplier extends BaseApplier {
       });
     }
 
+    // Wait for the Easy Apply modal to open
+    try {
+      await page.waitForSelector(
+        '.jobs-easy-apply-modal, [data-test-modal-id="easy-apply-modal"], .jobs-easy-apply-content',
+        { timeout: 8000 }
+      );
+    } catch {
+      console.warn('[linkedin] Easy Apply modal did not appear within 8s — proceeding anyway');
+    }
     console.log('[linkedin] Easy Apply modal opened');
-    await this.humanDelay(1500, 2500);
+    await this.humanDelay(1000, 1500);
 
     // Process multi-step form — 30s total timeout
     let maxSteps = 8;
@@ -362,7 +372,7 @@ export class LinkedInApplier extends BaseApplier {
     // Use LLM to answer each question
     for (const q of questions) {
       try {
-        const res = await fetch('/api/answer-question', {
+        const res = await fetch(`${APP_BASE_URL}/api/answer-question`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

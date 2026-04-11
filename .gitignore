@@ -11,5 +11,17 @@ data/classification-cache.json
 data/errors/
 data/cvs/
 
+# Sensitive / session data
+data/credentials.enc
+data/browser-profiles/
+data/rate-limits.json
+data/apply-log.json
+data/captcha-log.json
+data/description-cache.json
+data/aq-check.json
+data/test-write.txt
+data/test-screenshots/
+coverage/
+
 # Tracked project assets (kept intentionally):
 # data/mock-jobs.json, data/mock-jobs.js, data/source-logos.js
