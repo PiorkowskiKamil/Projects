@@ -5,11 +5,62 @@ function renderHeaderStats() {
   const applied = jobs.filter(j => j.status === 'applied').length;
   const interested = jobs.filter(j => j.status === 'interested').length;
 
+  const freshness = getDataFreshness();
+
   document.getElementById('headerStats').innerHTML = `
     <div class="sidebar-stat">${total} jobs</div>
     <div class="sidebar-stat">${applied} applied</div>
     <div class="sidebar-stat">${interested} interested</div>
+    ${freshness.html}
   `;
+}
+
+function getDataFreshness() {
+  if (!runs || runs.length === 0) {
+    return { html: '<div class="sidebar-stat freshness-indicator freshness-red">No scrape data</div>' };
+  }
+
+  const latestBySource = {};
+  for (const run of runs) {
+    if (run.status !== 'completed') continue;
+    const src = run.source;
+    if (!latestBySource[src] || new Date(run.timestamp) > new Date(latestBySource[src].timestamp)) {
+      latestBySource[src] = run;
+    }
+  }
+
+  const timestamps = Object.values(latestBySource).map(r => new Date(r.timestamp).getTime());
+  if (timestamps.length === 0) {
+    return { html: '<div class="sidebar-stat freshness-indicator freshness-red">No successful scrapes</div>' };
+  }
+
+  const mostRecent = Math.max(...timestamps);
+  const ageMs = Date.now() - mostRecent;
+  const ageLabel = formatAge(ageMs);
+
+  const ageHours = ageMs / (1000 * 60 * 60);
+  let colorClass;
+  if (ageHours < 24) colorClass = 'freshness-green';
+  else if (ageHours < 72) colorClass = 'freshness-yellow';
+  else colorClass = 'freshness-red';
+
+  const tooltipLines = Object.entries(latestBySource)
+    .sort((a, b) => new Date(b[1].timestamp) - new Date(a[1].timestamp))
+    .map(([src, run]) => `${src}: ${formatAge(Date.now() - new Date(run.timestamp).getTime())} ago`)
+    .join('&#10;');
+
+  return {
+    html: `<div class="sidebar-stat freshness-indicator ${colorClass}" title="${tooltipLines}">Data: ${ageLabel} ago</div>`
+  };
+}
+
+function formatAge(ms) {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return `${days}d`;
 }
 
 function renderStats() {

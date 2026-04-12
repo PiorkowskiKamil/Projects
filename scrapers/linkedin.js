@@ -176,7 +176,7 @@ export async function scrape(config = {}) {
             salaryMin: salary.min,
             salaryMax: salary.max,
             skills: extractSkills(`${title} ${cardText}`),
-            description: title,
+            description: cardText.length > title.length ? cardText.slice(0, 500) : title,
             url: link.split('?')[0] || 'https://linkedin.com/jobs',
             source: 'linkedin',
             postedDate,

@@ -367,6 +367,14 @@
             <button class="btn-secondary btn-add" onclick="addEntry('languages')">+ Add Language</button>
           </div>
 
+          <div class="profile-io-actions">
+            <button class="btn-secondary btn-sm" id="exportProfile">Export Profile</button>
+            <label class="btn-secondary btn-sm import-profile-label">
+              Import Profile
+              <input type="file" id="importProfileFile" accept=".json" style="display:none">
+            </label>
+          </div>
+
           <button class="btn-primary" id="saveProfile">Save Profile & Re-score Jobs</button>
           <span class="save-status" id="saveStatus"></span>
         </div>

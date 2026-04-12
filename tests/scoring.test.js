@@ -6,6 +6,8 @@ import {
   isCompanyBoosted,
   isCompanyBlocked,
   detectOutsourcing,
+  buildClusterMap,
+  getCanonical,
 } from './scoring-logic.js';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -685,5 +687,114 @@ describe('detectOutsourcing — description patterns', () => {
       'atrakcyjne wynagrodzenie. Rekrutujemy dla najlepszych pracodawców na rynku.';
     const result = detectOutsourcing({ company: 'Rekrutacja24', description: desc });
     expect(result.isOutsourcing).toBe(true);
+  });
+});
+
+// ── buildClusterMap ─────────────────────────────────────────────────────────
+
+describe('buildClusterMap — hardcoded fallback', () => {
+  test('returns a non-empty map when no AI clusters provided', () => {
+    const map = buildClusterMap(null);
+    expect(Object.keys(map).length).toBeGreaterThan(0);
+  });
+
+  test('maps "react.js" to "react"', () => {
+    const map = buildClusterMap(null);
+    expect(map['react.js']).toBe('react');
+  });
+
+  test('maps "reactjs" to "react"', () => {
+    const map = buildClusterMap(null);
+    expect(map['reactjs']).toBe('react');
+  });
+
+  test('maps "k8s" to "kubernetes"', () => {
+    const map = buildClusterMap(null);
+    expect(map['k8s']).toBe('kubernetes');
+  });
+
+  test('maps "node.js" to "node"', () => {
+    const map = buildClusterMap(null);
+    expect(map['node.js']).toBe('node');
+  });
+
+  test('maps "ml" to "ai"', () => {
+    const map = buildClusterMap(null);
+    expect(map['ml']).toBe('ai');
+  });
+
+  test('maps "python3" to "python"', () => {
+    const map = buildClusterMap(null);
+    expect(map['python3']).toBe('python');
+  });
+
+  test('maps "cicd" to "ci/cd"', () => {
+    const map = buildClusterMap(null);
+    expect(map['cicd']).toBe('ci/cd');
+  });
+});
+
+describe('buildClusterMap — AI clusters override', () => {
+  test('uses AI clusters when provided', () => {
+    const aiClusters = { 'vue': ['Vue.js', 'vuejs', 'vue 3'] };
+    const map = buildClusterMap(aiClusters);
+    expect(map['vue.js']).toBe('vue');
+    expect(map['vuejs']).toBe('vue');
+    expect(map['vue 3']).toBe('vue');
+  });
+
+  test('AI clusters replace hardcoded fallback entirely', () => {
+    const aiClusters = { 'vue': ['Vue.js'] };
+    const map = buildClusterMap(aiClusters);
+    expect(map['k8s']).toBeUndefined();
+    expect(map['react.js']).toBeUndefined();
+  });
+
+  test('normalizes hyphens and underscores in AI cluster variants', () => {
+    const aiClusters = { 'react': ['React-Native', 'react_native'] };
+    const map = buildClusterMap(aiClusters);
+    expect(map['react native']).toBe('react');
+  });
+});
+
+// ── getCanonical ────────────────────────────────────────────────────────────
+
+describe('getCanonical', () => {
+  const map = buildClusterMap(null);
+
+  test('normalizes "React.js" to canonical "react"', () => {
+    expect(getCanonical('React.js', map)).toBe('react');
+  });
+
+  test('normalizes "K8s" to canonical "kubernetes"', () => {
+    expect(getCanonical('K8s', map)).toBe('kubernetes');
+  });
+
+  test('normalizes "Node.js" to canonical "node"', () => {
+    expect(getCanonical('Node.js', map)).toBe('node');
+  });
+
+  test('normalizes "ML" to canonical "ai"', () => {
+    expect(getCanonical('ML', map)).toBe('ai');
+  });
+
+  test('returns lowercased input when no cluster match', () => {
+    expect(getCanonical('Haskell', map)).toBe('haskell');
+  });
+
+  test('handles hyphens and underscores in cluster variants', () => {
+    // "node.js" is in the fallback cluster, but "node_js" normalizes to "node js" which is not
+    // The normalization replaces -/_ with spaces; matching depends on what's in the cluster
+    expect(getCanonical('node_js', map)).toBe('node js');
+    // "nodejs" is in the cluster and maps to "node"
+    expect(getCanonical('nodejs', map)).toBe('node');
+  });
+
+  test('trims whitespace', () => {
+    expect(getCanonical('  python3  ', map)).toBe('python');
+  });
+
+  test('collapses multiple spaces', () => {
+    expect(getCanonical('amazon  web   services', map)).toBe('aws');
   });
 });

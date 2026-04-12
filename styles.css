@@ -184,6 +184,10 @@ body {
   gap: 8px;
 }
 .sidebar-stat { font-size: 11px; color: var(--text-muted); }
+.freshness-indicator { font-weight: 500; cursor: default; }
+.freshness-green { color: #4caf50; }
+.freshness-yellow { color: #ff9800; }
+.freshness-red { color: #f44336; }
 
 /* ── Main content ────────────────────────────────────────────── */
 .main-content {
@@ -1432,6 +1436,16 @@ tbody td {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.profile-io-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.import-profile-label {
+  cursor: pointer;
+  display: inline-block;
 }
 
 .btn-add {

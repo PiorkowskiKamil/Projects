@@ -15,6 +15,7 @@ import { scrape as scrapeGoworkJobs } from './scrapers/gowork-jobs.js';
 import { fetchRatings } from './scrapers/gowork.js';
 import { classifyJobs } from './scrapers/classifier.js';
 import { extractSkills } from './scrapers/extract-skills.js';
+import { scoreAllJobs } from './lib/scoring.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = join(__dirname, 'data', 'jobs.json');
@@ -432,7 +433,7 @@ export async function runScrape(sourceFilter, config = {}) {
   for (const job of allNewJobs) delete job._needsClassification;
 
   // ── Skill enrichment via detail-page fetch (opt-in) ────────
-  const THIN_SKILL_SOURCES = new Set(['indeed', 'linkedin', 'bulldogjob']);
+  const THIN_SKILL_SOURCES = new Set(['indeed', 'linkedin', 'bulldogjob', 'justjoin.it', 'rocketjobs']);
   if (process.env.ENRICH_SKILLS === 'true') {
     const thinJobs = allNewJobs.filter(j => THIN_SKILL_SOURCES.has(j.source) && (!j.skills || j.skills.length < 3));
     if (thinJobs.length > 0) {
@@ -569,6 +570,18 @@ export async function runScrape(sourceFilter, config = {}) {
     }
   } catch (err) {
     console.error('[gowork] Rating fetch failed (non-blocking):', err.message);
+  }
+
+  // ── Server-side match scoring ──────────────────────────────
+  try {
+    const PROFILE_PATH = join(__dirname, 'data', 'profile.json');
+    if (existsSync(PROFILE_PATH)) {
+      const profile = JSON.parse(readFileSync(PROFILE_PATH, 'utf-8'));
+      scoreAllJobs(mergedJobs, profile);
+      console.log(`[scoring] Pre-computed match scores for ${mergedJobs.length} jobs`);
+    }
+  } catch (err) {
+    console.error('[scoring] Score computation failed (non-blocking):', err.message);
   }
 
   // Save

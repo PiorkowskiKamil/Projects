@@ -108,6 +108,7 @@ export function addToQueue(jobId, jobData, matchScore) {
     cvText: null,
     cvPdfPath: null,
     coverLetter: null,
+    clPdfPath: null,
     customAnswers: {},
     approvedAt: null,
     appliedAt: null,
@@ -375,7 +376,8 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           credentialsFound: true,
           applierFound: true,
           cvPdfExists: !!item.cvPdfPath,
-          coverLetterExists: !!item.coverLetter
+          coverLetterExists: !!item.coverLetter,
+          clPdfExists: !!item.clPdfPath
         };
         emitSSE({ type: 'dry_run_item', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, jobCompany: item.jobCompany, checks });
         results.push({ jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, status: 'dry_run_pass', checks });

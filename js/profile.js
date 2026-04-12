@@ -120,6 +120,12 @@ function saveProfile() {
       body: JSON.stringify({ discordWebhook: profile.discordWebhook })
     }).catch(() => {});
   }
+  // Sync profile to server for server-side scoring
+  fetch('/api/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile)
+  }).catch(() => {});
   const status = document.getElementById('saveStatus');
   status.textContent = 'Saved & re-scored!';
   setTimeout(() => { status.textContent = ''; }, 2000);
@@ -361,4 +367,46 @@ function removeEntry(section, index) {
   profile[section].splice(index, 1);
   const renderers = { workHistory: renderWorkEntries, education: renderEducationEntries, projects: renderProjectEntries, certifications: renderCertEntries, languages: renderLanguageEntries, skills: renderSkillEntries };
   renderers[section]();
+}
+
+function exportProfile() {
+  const data = JSON.stringify(profile, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `profile-${(profile.name || 'export').replace(/\s+/g, '-').toLowerCase()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Profile exported', 'success');
+}
+
+function importProfile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const imported = JSON.parse(reader.result);
+      const requiredFields = ['name', 'skills'];
+      const hasRequired = requiredFields.some(f => imported[f]);
+      if (!hasRequired) {
+        showToast('Invalid profile file — missing name or skills', 'error');
+        return;
+      }
+      const allowedKeys = Object.keys(DEFAULT_PROFILE);
+      for (const key of allowedKeys) {
+        if (imported[key] !== undefined) profile[key] = imported[key];
+      }
+      saveState();
+      loadProfileForm();
+      scoreAllJobs();
+      render();
+      showToast('Profile imported and applied', 'success');
+    } catch {
+      showToast('Failed to parse profile JSON', 'error');
+    }
+  };
+  reader.readAsText(file);
 }

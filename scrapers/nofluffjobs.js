@@ -22,6 +22,48 @@ function mapWorkType(location) {
   return 'onsite';
 }
 
+/**
+ * Fetch full posting details from NoFluffJobs detail API.
+ * Returns { description, musts, nices, dailyTasks } or null on failure.
+ */
+async function fetchPostingDetail(postSlug) {
+  try {
+    const res = await fetch(`${API_URL}/${postSlug}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept': 'application/json'
+      },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!res.ok) return null;
+    const detail = await res.json();
+
+    const parts = [];
+    // Requirements description (HTML)
+    if (detail.requirements?.description) {
+      const stripped = detail.requirements.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (stripped) parts.push(stripped);
+    }
+    // Daily tasks
+    const tasks = detail.specs?.details?.custom || detail.specs?.dailyTasks;
+    if (Array.isArray(tasks) && tasks.length > 0) {
+      parts.push(tasks.join('. '));
+    }
+    // Must-have and nice-to-have skill names (for skill extraction)
+    const musts = (detail.requirements?.musts || []).map(s => s.value || s.name || '').filter(Boolean);
+    const nices = (detail.requirements?.nices || []).map(s => s.value || s.name || '').filter(Boolean);
+
+    return {
+      description: parts.join(' ').slice(0, 500) || null,
+      musts,
+      nices,
+      expiresAt: detail.expiresAt || null
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function scrape(config = {}) {
   const results = [];
   const seenIds = new Set();
@@ -93,6 +135,32 @@ export async function scrape(config = {}) {
         const isWarsaw = cities.some(c => c.includes('warszawa') || c.includes('warsaw'));
         if (!isWarsaw && !isRemote) continue;
 
+        // Fetch detail page to populate description and get real expiry
+        let fullDesc = descText;
+        let detailExpiry = null;
+        const postSlug = post.url || post.id;
+        if (!descText && postSlug) {
+          const detail = await fetchPostingDetail(postSlug);
+          if (detail) {
+            if (detail.description) fullDesc = detail.description;
+            detailExpiry = detail.expiresAt;
+            // Merge detail skills into the skill set
+            const extraText = [...(detail.musts || []), ...(detail.nices || [])].join(' ');
+            if (extraText) {
+              const detailSkills = extractSkills(`${title} ${fullDesc} ${extraText}`);
+              const existingNames = new Set(skills.map(s => s.name.toLowerCase()));
+              for (const ds of detailSkills) {
+                if (!existingNames.has(ds.name.toLowerCase())) {
+                  skills.push(ds);
+                  existingNames.add(ds.name.toLowerCase());
+                }
+              }
+            }
+          }
+          // Delay between detail fetches
+          await new Promise(r => setTimeout(r, 500));
+        }
+
         const salary = post.salary;
         const displayCity = isWarsaw ? (places.find(p => (p.city||'').toLowerCase().includes('warszaw'))?.city || 'Warsaw') : 'Remote';
         results.push({
@@ -105,8 +173,8 @@ export async function scrape(config = {}) {
           salaryMin: salary?.from || null,
           salaryMax: salary?.to || null,
           skills,
-          description: descText,
-          url: `https://nofluffjobs.com/job/${post.url || post.id}`,
+          description: fullDesc,
+          url: `https://nofluffjobs.com/job/${postSlug}`,
           source: 'nofluffjobs',
           postedDate: (() => {
             const raw = post.posted || post.renewedAt;
@@ -114,11 +182,7 @@ export async function scrape(config = {}) {
             if (typeof raw === 'number') return new Date(raw).toISOString();
             return raw;
           })(),
-          // nofluffjobs API has no portal-published expiry field (only `posted`
-          // and `renewed` numeric timestamps). Synthesize from the most recent
-          // publish/renew + 30d — matches the typical listing window for the
-          // portal and mirrors the synthetic approach used in the HTML fallback.
-          expiresAt: (() => {
+          expiresAt: detailExpiry || (() => {
             const base = post.renewed || post.posted;
             if (!base) return null;
             const ms = typeof base === 'number' ? base : new Date(base).getTime();

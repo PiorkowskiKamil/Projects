@@ -247,7 +247,13 @@ function scoreTooltip(job) {
 
 function scoreAllJobs() {
   for (const job of jobs) {
-    job.matchScore = computeMatchScore(job);
+    // Use pre-computed server-side score if available, recompute otherwise
+    if (job.matchScore != null && !job._scoreNeedsRecompute) {
+      // Server already scored — still compute outsourcing and breakdown client-side
+      computeMatchScore(job); // populates _scoreBreakdown
+    } else {
+      job.matchScore = computeMatchScore(job);
+    }
     const outsourcingResult = detectOutsourcing(job);
     job.isOutsourcing = outsourcingResult.isOutsourcing;
     job.outsourcingConfidence = outsourcingResult.confidence;

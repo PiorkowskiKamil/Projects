@@ -126,6 +126,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // Profile save
   document.getElementById('saveProfile').addEventListener('click', saveProfile);
 
+  // Profile export/import
+  document.getElementById('exportProfile')?.addEventListener('click', exportProfile);
+  document.getElementById('importProfileFile')?.addEventListener('change', (e) => {
+    importProfile(e.target.files[0]);
+    e.target.value = '';
+  });
+
   // Profile photo upload
   document.getElementById('profilePhotoUpload')?.addEventListener('change', (e) => {
     const file = e.target.files[0];

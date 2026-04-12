@@ -651,6 +651,118 @@
       "prompt design",
       "prompt engineering",
       "prompting"
+    ],
+    "transformers": [
+      "transformer architecture",
+      "transformer models",
+      "transformers"
+    ],
+    "bert": [
+      "bert",
+      "distilbert",
+      "roberta"
+    ],
+    "gpt": [
+      "chatgpt",
+      "gpt-3",
+      "gpt-4",
+      "gpt-4o"
+    ],
+    "anthropic": [
+      "anthropic"
+    ],
+    "opencv": [
+      "cv2",
+      "open cv",
+      "opencv"
+    ],
+    "cuda": [
+      "cuda",
+      "nvidia cuda"
+    ],
+    "c++": [
+      "c++",
+      "cpp"
+    ],
+    "r": [
+      "r language",
+      "r programming",
+      "rstudio"
+    ],
+    "scipy": [
+      "scipy"
+    ],
+    "jupyter": [
+      "jupyter",
+      "jupyter notebook",
+      "jupyter notebooks",
+      "jupyterlab"
+    ],
+    "dbt": [
+      "dbt"
+    ],
+    "xgboost": [
+      "gradient boosting",
+      "lightgbm",
+      "xgboost"
+    ],
+    "reinforcement learning": [
+      "reinforcement learning",
+      "rl"
+    ],
+    "elasticsearch": [
+      "elastic",
+      "elasticsearch",
+      "elk stack",
+      "opensearch"
+    ],
+    "rabbitmq": [
+      "amqp",
+      "rabbitmq"
+    ],
+    "fine-tuning": [
+      "fine tuning",
+      "fine-tuning",
+      "finetuning",
+      "model fine-tuning"
+    ],
+    "cnn": [
+      "cnn",
+      "convolutional neural network",
+      "convolutional neural networks"
+    ],
+    "rnn": [
+      "gru",
+      "lstm",
+      "recurrent neural network",
+      "rnn"
+    ],
+    "github actions": [
+      "github actions",
+      "github ci/cd"
+    ],
+    "gitlab ci": [
+      "gitlab ci",
+      "gitlab ci/cd"
+    ],
+    "crew ai": [
+      "crew ai",
+      "crewai"
+    ],
+    "autogen": [
+      "autogen",
+      "microsoft autogen"
+    ],
+    "hugging face": [
+      "transformers library"
+    ],
+    "weights & biases": [
+      "wandb",
+      "weights & biases",
+      "weights and biases"
+    ],
+    "openai": [
+      "openai api"
     ]
   },
   "generatedAt": "2026-04-04T18:11:38.483Z",

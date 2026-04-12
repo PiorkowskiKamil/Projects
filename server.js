@@ -17,7 +17,7 @@ import {
   EXPERIENCE_TRANSFORMATION_PROMPT, CV_CORRECTION_PROMPT, CV_RATER_PROMPT,
   buildCVSystemPrompt, buildCLSystemPrompt,
   parseCVOutput, parseCLOutput, parseRating,
-  cvTextToHtml
+  cvTextToHtml, coverLetterToHtml
 } from './lib/cv-templates.js';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape, addScrapeSSEClient } from './scrape.js';
@@ -267,6 +267,8 @@ initCredentialCache();
 // ── Apply queue helpers ──────────────────────────────────────
 const CVS_DIR = join(__dirname, 'data', 'cvs');
 mkdirSync(CVS_DIR, { recursive: true });
+const CLS_DIR = join(__dirname, 'data', 'cover-letters');
+mkdirSync(CLS_DIR, { recursive: true });
 
 const app = express();
 
@@ -367,6 +369,34 @@ app.get('/api/health', (req, res) => {
     dataSize,
     apiKeyConfigured: !!process.env.ANTHROPIC_API_KEY
   });
+});
+
+// ── API: Profile (server-side storage for scoring) ───────────
+const PROFILE_PATH = join(__dirname, 'data', 'profile.json');
+
+app.get('/api/profile', (req, res) => {
+  try {
+    if (existsSync(PROFILE_PATH)) {
+      const profile = JSON.parse(readFileSync(PROFILE_PATH, 'utf-8'));
+      return res.json(profile);
+    }
+    res.json(null);
+  } catch {
+    res.json(null);
+  }
+});
+
+app.put('/api/profile', generalLimiter, (req, res) => {
+  const profile = req.body;
+  if (!profile || typeof profile !== 'object') {
+    return res.status(400).json({ error: 'Invalid profile data' });
+  }
+  try {
+    atomicWriteJsonSync(PROFILE_PATH, profile);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save profile' });
+  }
 });
 
 // ── API: Get all jobs ──────────────────────────────────────────
@@ -915,6 +945,28 @@ async function generatePDF(cvText, profile, template, jobId) {
   }
 }
 
+// ── Cover Letter PDF generator helper ────────────────────────
+async function generateCLPdf(clText, profile, job, jobId) {
+  let browser;
+  try {
+    const launched = await launchForPdf();
+    browser = launched.browser;
+    const page = launched.page;
+    const htmlContent = coverLetterToHtml(clText, profile, job);
+    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+    const pdfBuffer = await page.pdf(PDF_OPTIONS);
+
+    const filename = `cl-${(jobId || Date.now())}.pdf`;
+    const pdfPath = join(CLS_DIR, filename);
+    writeFileSync(pdfPath, pdfBuffer);
+
+    console.log(`[AI] Cover letter PDF generated: ${filename}`);
+    return { pdfPath: `data/cover-letters/${filename}`, pdfBase64: pdfBuffer.toString('base64') };
+  } finally {
+    if (browser) try { await browser.close(); } catch {}
+  }
+}
+
 // ── AI: Generate Cover Letter ─────────────────────────────────
 app.post('/api/generate-cover-letter', aiLimiter, async (req, res) => {
   if (!anthropic) {
@@ -950,7 +1002,19 @@ ${jobContext}
     });
 
     const { coverLetter, tailoringNotes, filenameSuggestion } = parseCLOutput(message.content[0].text);
-    res.json({ coverLetter, tailoringNotes, filenameSuggestion });
+
+    // Generate PDF
+    let clPdfPath = null;
+    let clPdfBase64 = null;
+    try {
+      const result = await generateCLPdf(coverLetter, profile, job, job.id);
+      clPdfPath = result.pdfPath;
+      clPdfBase64 = result.pdfBase64;
+    } catch (pdfErr) {
+      console.error('[AI] Cover letter PDF generation failed:', pdfErr.message);
+    }
+
+    res.json({ coverLetter, tailoringNotes, filenameSuggestion, clPdfPath, clPdfBase64 });
   } catch (err) {
     console.error('[AI] Cover letter generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -1643,8 +1707,9 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
         if (browser) try { await browser.close(); } catch {}
       }
 
-      // 3. Cover letter
+      // 3. Cover letter + PDF
       let coverLetter = null;
+      let clPdfPath = null;
       try {
         const clMsg = await anthropic.messages.create({
           model: MODELS.fast,
@@ -1653,12 +1718,19 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
           messages: [{ role: 'user', content: `Write a cover letter:\n\n<candidate>\n${buildProfileContext(profile)}\n</candidate>\n\n<job>\n${buildJobContext(jobData)}\n</job>` }]
         });
         coverLetter = clMsg.content[0].text;
+        // Render cover letter to PDF
+        try {
+          const clResult = await generateCLPdf(coverLetter, profile, jobData, jobId);
+          clPdfPath = clResult.pdfPath;
+        } catch (pdfErr) {
+          console.error(`[apply-one] CL PDF generation failed for ${jobId}:`, pdfErr.message);
+        }
       } catch (err) {
         console.error(`[apply-one] CL generation failed for ${jobId}:`, err.message);
       }
 
       // 4. Mark ready, auto-approve, trigger processing
-      updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, coverLetter });
+      updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, coverLetter, clPdfPath });
       approveItem(jobId);
       processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun: false })
         .catch(err => console.error('[apply-one] Process failed:', err.message));
@@ -2229,7 +2301,7 @@ async function generateForQueuedItems() {
         continue;
       }
 
-      // Generate cover letter
+      // Generate cover letter + PDF
       if (anthropic && !item.coverLetter) {
         try {
           const profileContext = buildProfileContext(profile);
@@ -2244,6 +2316,13 @@ async function generateForQueuedItems() {
             }]
           });
           item.coverLetter = clMsg.content[0].text;
+          // Render cover letter to PDF
+          try {
+            const clResult = await generateCLPdf(item.coverLetter, profile, jobData, item.jobId);
+            item.clPdfPath = clResult.pdfPath;
+          } catch (pdfErr) {
+            console.error(`[auto-apply] CL PDF generation failed for ${item.jobId}:`, pdfErr.message);
+          }
         } catch (err) {
           console.error(`[auto-apply] CL generation failed for ${item.jobId}:`, err.message);
         }
@@ -2289,6 +2368,7 @@ async function generateForQueuedItems() {
       updateQueueItem(item.jobId, {
         state: 'ready',
         coverLetter: item.coverLetter,
+        clPdfPath: item.clPdfPath,
         cvText: item.cvText,
         cvPdfPath: item.cvPdfPath
       });
