@@ -361,8 +361,9 @@ function renderTrends() {
         <h4>Skill Demand</h4>
         ${sorted.map(([skill, count]) => {
           const pct = (count / max) * 100;
+          const skillCanonical = getCanonical(skill.toLowerCase());
           const isMatch = profileSkillsLower.some(ps =>
-            skill.toLowerCase().includes(ps) || ps.includes(skill.toLowerCase())
+            skillCanonical === getCanonical(ps) || skill.toLowerCase().includes(ps) || ps.includes(skill.toLowerCase())
           );
           const recent = recentSkillCount[skill] || 0;
           const recentPct = nonDup.length ? (recent / Math.max(nonDup.filter(j => new Date(j.postedDate).getTime() > weekAgo).length, 1)) : 0;
@@ -443,9 +444,15 @@ function renderSkillGap() {
     skillDisplayCount[canonical][n] = (skillDisplayCount[canonical][n] || 0) + 1;
   }));
 
+  // Known acronyms that should stay uppercase instead of title-cased
+  const acronyms = new Set(['ai', 'ml', 'nlp', 'sql', 'aws', 'gcp', 'api', 'ci', 'cd', 'etl', 'llm', 'rag',
+    'css', 'html', 'gpu', 'cpu', 'ui', 'ux', 'qa', 'devops', 'mlops', 'git', 'iot', 'saas', 'rpa']);
+
   for (const [canonical, variants] of Object.entries(skillDisplayCount)) {
     const best = Object.entries(variants).sort((a, b) => b[1] - a[1])[0][0];
-    skillDisplayName[canonical] = best.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    skillDisplayName[canonical] = best.split(' ').map(w =>
+      acronyms.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)
+    ).join(' ');
   }
 
   const sortedSkills = Object.entries(skillCount).sort((a, b) => b[1] - a[1]);

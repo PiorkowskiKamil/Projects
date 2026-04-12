@@ -66,6 +66,48 @@ function detectOutsourcing(job) {
   return { isOutsourcing: false };
 }
 
+// ── Skill cluster normalization ────────────────────────────────
+
+function buildClusterMap() {
+  const map = {};
+  const clusters = aiSkillClusters || {};
+  if (Object.keys(clusters).length > 0) {
+    for (const [canonical, variants] of Object.entries(clusters)) {
+      for (const variant of variants) {
+        map[variant.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim()] = canonical;
+      }
+    }
+  } else {
+    // Hardcoded fallback if clusters not loaded
+    const fallback = [
+      ['ai', 'artificial intelligence', 'machine learning', 'ml', 'deep learning'],
+      ['llm', 'large language models', 'gpt', 'langchain'],
+      ['rag', 'retrieval augmented generation', 'vector databases', 'embeddings'],
+      ['natural language processing', 'nlp'],
+      ['javascript', 'js'], ['typescript', 'ts'], ['react', 'react.js', 'reactjs'],
+      ['node', 'node.js', 'nodejs'], ['python', 'python3'],
+      ['postgres', 'postgresql'], ['kubernetes', 'k8s'],
+      ['aws', 'amazon web services', 'cloud computing', 'cloud'],
+      ['docker', 'containerization', 'containers'],
+      ['ci/cd', 'cicd', 'continuous integration'],
+    ];
+    for (const cluster of fallback) {
+      for (const v of cluster) map[v] = cluster[0];
+    }
+  }
+  return map;
+}
+
+let _clusterMap = null;
+function getCanonical(skill) {
+  if (!_clusterMap) _clusterMap = buildClusterMap();
+  const normalized = skill.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
+  return _clusterMap[normalized] || normalized;
+}
+
+// Rebuild cluster map when clusters are loaded/updated
+function invalidateClusterMap() { _clusterMap = null; }
+
 // ── Match scoring ──────────────────────────────────────────────
 
 function computeMatchScore(job) {
@@ -91,7 +133,10 @@ function computeMatchScore(job) {
   for (const skill of techSkills) {
     const weight = skill.level === 'nice to have' ? 0.5 : 1.0;
     techMax += weight;
-    const matchedProfile = profileSkillsNorm.find(ps => skill.name.includes(ps.name) || ps.name.includes(skill.name));
+    const skillCanonical = getCanonical(skill.name);
+    const matchedProfile = profileSkillsNorm.find(ps =>
+      skillCanonical === getCanonical(ps.name) || skill.name.includes(ps.name) || ps.name.includes(skill.name)
+    );
     if (matchedProfile) techScore += weight * matchedProfile.weight;
   }
 
@@ -228,6 +273,7 @@ async function loadSkillClusters() {
     const data = await res.json();
     if (data.clusters && Object.keys(data.clusters).length > 0) {
       aiSkillClusters = data.clusters;
+      invalidateClusterMap();
       console.log(`[skills] Loaded ${Object.keys(aiSkillClusters).length} skill clusters${data.cached ? ' (cached)' : ' (AI-generated)'}`);
     }
   } catch {

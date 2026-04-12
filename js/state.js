@@ -21,7 +21,7 @@ const DEFAULT_PROFILE = {
   name: 'Jan Kowalski',
   title: 'ML Engineer',
   skills: [
-    { name: 'Python', level: 'expert' }, { name: 'PyTorch', level: 'proficient' }, { name: 'TensorFlow', level: 'proficient' },
+    { name: 'Python', level: 'expert' }, { name: 'AI', level: 'proficient' }, { name: 'PyTorch', level: 'proficient' }, { name: 'TensorFlow', level: 'proficient' },
     { name: 'NLP', level: 'proficient' }, { name: 'LLM', level: 'proficient' }, { name: 'RAG', level: 'familiar' },
     { name: 'SQL', level: 'proficient' }, { name: 'Docker', level: 'familiar' }, { name: 'Kubernetes', level: 'familiar' },
     { name: 'AWS', level: 'familiar' }, { name: 'MLOps', level: 'familiar' }, { name: 'Scikit-learn', level: 'proficient' }, { name: 'Pandas', level: 'proficient' }

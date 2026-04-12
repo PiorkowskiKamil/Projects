@@ -19,6 +19,9 @@
       "pakiet adobe creative cloud"
     ],
     "ai": [
+      "agentic ai",
+      "agentic ai / ai assistants",
+      "agentic process automation",
       "ai",
       "ai / ml",
       "ai agents",
@@ -31,18 +34,16 @@
       "ai tools",
       "ai tools for hr",
       "ai – github copilot",
+      "ai/ml",
+      "artificial intelligence",
+      "artificial-intelligence",
       "chatgpt",
       "claude",
-      "ll",
-      "ai/ml",
-      "artificial-intelligence",
-      "agentic ai",
-      "agentic ai / ai assistants",
-      "agentic process automation",
       "genai",
       "genai models",
       "generative ai",
-      "generativeai"
+      "generativeai",
+      "ll"
     ],
     "agile": [
       "agile",
@@ -91,6 +92,7 @@
       "android"
     ],
     "aws": [
+      "amazon web services",
       "aws",
       "aws sagemaker",
       "aws services"
@@ -157,22 +159,10 @@
     "capcut": [
       "capcut"
     ],
-    "cloud computing": [
-      "cloud",
-      "cloud computing",
-      "cloud composer",
-      "cloud dataflow",
-      "cloud run",
-      "cloud storage"
-    ],
     "claude": [
       "claude",
       "claude ai",
       "claude code"
-    ],
-    "computer vision": [
-      "computer vision",
-      "machine vision"
     ],
     "confluence": [
       "confluence",
@@ -184,12 +174,6 @@
     ],
     "cypress": [
       "cypress"
-    ],
-    "data analysis": [
-      "data analysis",
-      "data analytics",
-      "analytics",
-      "analityka (google analytics, hotjar)"
     ],
     "data engineering": [
       "data engineering"
@@ -235,7 +219,12 @@
       "django"
     ],
     "docker": [
-      "docker"
+      "container",
+      "containerization",
+      "containers",
+      "docker",
+      "docker compose",
+      "dockerfile"
     ],
     "etl": [
       "etl",
@@ -299,9 +288,6 @@
     "hubspot": [
       "hubspot"
     ],
-    "hugging face": [
-      "hugging face"
-    ],
     "java": [
       "java"
     ],
@@ -319,24 +305,27 @@
     "json": [
       "json"
     ],
-    "keras": [
-      "keras"
-    ],
     "kubernetes": [
+      "container orchestration",
+      "helm",
       "k8s",
-      "kubernetes",
-      "kubernates"
-    ],
-    "langchain": [
-      "langchain",
-      "langchain / langflow"
-    ],
-    "llamaindex": [
-      "llamaindex"
+      "kubectl",
+      "kubernates",
+      "kubernetes"
     ],
     "llm": [
+      "fine tuning",
+      "fine-tuning",
+      "finetuning",
+      "gpt",
+      "langchain",
+      "langchain / langflow",
+      "large language model",
+      "large language models",
       "llm",
-      "large language models"
+      "openai",
+      "openai api",
+      "openai codex"
     ],
     "linux": [
       "linux",
@@ -346,13 +335,6 @@
     "looker": [
       "looker",
       "looker studio"
-    ],
-    "machine learning": [
-      "machine learning",
-      "ml",
-      "ml/ai",
-      "pembelajaran mesin",
-      "uczenie maszynowe"
     ],
     "make": [
       "make"
@@ -397,9 +379,19 @@
       "mysql"
     ],
     "natural language processing": [
+      "hugging face",
+      "huggingface",
+      "named entity recognition",
       "natural language processing",
+      "ner",
       "nlp",
-      "nlp/ocr"
+      "nlp/ocr",
+      "nltk",
+      "sentiment analysis",
+      "spacy",
+      "text analysis",
+      "text mining",
+      "text processing"
     ],
     "next.js": [
       "next.js"
@@ -413,15 +405,12 @@
     "numpy": [
       "numpy"
     ],
-    "openai": [
-      "openai",
-      "openai api",
-      "openai codex"
-    ],
     "orm": [
       "orm"
     ],
     "pandas": [
+      "data wrangling",
+      "dataframes",
       "pandas"
     ],
     "php": [
@@ -446,7 +435,9 @@
       "pydantic"
     ],
     "pytorch": [
-      "pytorch"
+      "libtorch",
+      "pytorch",
+      "torch"
     ],
     "python": [
       "python",
@@ -492,7 +483,10 @@
       "scala"
     ],
     "scikit-learn": [
-      "scikit"
+      "sci-kit learn",
+      "scikit",
+      "scikit-learn",
+      "sklearn"
     ],
     "selenium": [
       "selenium"
@@ -510,8 +504,12 @@
       "solidity"
     ],
     "sql": [
-      "sql",
-      "ms sql"
+      "database",
+      "databases",
+      "ms sql",
+      "rdbms",
+      "relational database",
+      "sql"
     ],
     "sql server": [
       "sql server"
@@ -532,7 +530,11 @@
       "talend"
     ],
     "tensorflow": [
-      "tensorflow"
+      "keras",
+      "tensorflow",
+      "tensorflow lite",
+      "tf",
+      "tflite"
     ],
     "teradata": [
       "teradata"
@@ -575,6 +577,80 @@
     ],
     "zephyr": [
       "zephyr"
+    ],
+    "rag": [
+      "llamaindex",
+      "rag",
+      "retrieval augmented generation",
+      "retrieval-augmented generation"
+    ],
+    "mlops": [
+      "feature store",
+      "kubeflow",
+      "ml engineering",
+      "ml infrastructure",
+      "ml ops",
+      "ml pipeline",
+      "ml pipelines",
+      "mlflow",
+      "mlops",
+      "model deployment",
+      "model serving"
+    ],
+    "machine learning": [
+      "machine learning",
+      "ml",
+      "ml/ai",
+      "pembelajaran mesin",
+      "uczenie maszynowe"
+    ],
+    "deep learning": [
+      "deep learning",
+      "dl",
+      "neural network",
+      "neural networks"
+    ],
+    "computer vision": [
+      "computer vision",
+      "machine vision"
+    ],
+    "cloud computing": [
+      "cloud",
+      "cloud composer",
+      "cloud computing",
+      "cloud dataflow",
+      "cloud run",
+      "cloud storage"
+    ],
+    "data analysis": [
+      "analityka (google analytics, hotjar)",
+      "analytics",
+      "data analysis",
+      "data analytics"
+    ],
+    "vector databases": [
+      "chroma",
+      "chromadb",
+      "faiss",
+      "pgvector",
+      "pinecone",
+      "vector databases",
+      "vector db",
+      "vector search",
+      "weaviate"
+    ],
+    "embeddings": [
+      "embeddings",
+      "sentence embeddings",
+      "word embeddings"
+    ],
+    "semantic search": [
+      "semantic search"
+    ],
+    "prompt engineering": [
+      "prompt design",
+      "prompt engineering",
+      "prompting"
     ]
   },
   "generatedAt": "2026-04-04T18:11:38.483Z",
