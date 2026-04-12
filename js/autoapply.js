@@ -269,7 +269,8 @@ async function verifyCredential(portal) {
     showToast(`${portal}: verification failed`, 'error');
   }
   btn.disabled = false;
-  setTimeout(() => { btn.textContent = origText; btn.style.color = ''; }, 15000);
+  if (btn._verifyTimeout) clearTimeout(btn._verifyTimeout);
+  btn._verifyTimeout = setTimeout(() => { btn.textContent = origText; btn.style.color = ''; }, 15000);
   loadSessionStatus();
 }
 
@@ -327,6 +328,7 @@ async function startPortalLogin(portal) {
     if (loginBtn) loginBtn.style.display = 'none';
     if (captureBtn) { captureBtn.style.display = 'inline-block'; captureBtn.dataset.sessionId = data.sessionId; }
     // Countdown timer — browser auto-closes after 5 min
+    if (row?.dataset.countdownTimer) clearInterval(parseInt(row.dataset.countdownTimer));
     const statusEl = row?.querySelector('.session-status');
     if (statusEl) {
       let remaining = 300;
@@ -346,7 +348,7 @@ async function startPortalLogin(portal) {
         const s = String(remaining % 60).padStart(2, '0');
         statusEl.textContent = `Browser open — ${m}:${s} remaining`;
       }, 1000);
-      row.dataset.countdownTimer = timer;
+      if (row) row.dataset.countdownTimer = timer;
     }
   } catch (err) {
     showToast(`Failed to open browser: ${err.message}`, 'error');

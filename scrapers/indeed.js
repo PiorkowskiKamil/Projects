@@ -184,7 +184,11 @@ export async function scrape(config = {}) {
                   }
                   return new Date().toISOString();
                 })(),
-                expiresAt: job.expirationDate || job.deadline || null,
+                expiresAt: (() => {
+                  const posted = job.pubDate ? new Date(job.pubDate * 1000) : new Date();
+                  const ms = posted.getTime();
+                  return Number.isFinite(ms) ? new Date(ms + 30 * 24 * 60 * 60 * 1000).toISOString() : null;
+                })(),
                 scrapedAt: new Date().toISOString()
               };
               if (!aiMatch && isBroadQuery) jobEntry._needsClassification = true;
