@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-// Renders a CV from apply-queue.json (or inline sample) to PDF + PNG for visual review.
-// Usage: node scripts/render-cv-preview.js [--index N]
-// Output: data/cv-preview/cv-preview.pdf, data/cv-preview/cv-preview.png
+// Renders a CV or Cover Letter to PDF + PNG for visual review.
+// Usage: node scripts/render-cv-preview.js [--index N] [--sample] [--cl]
+// Output: data/cv-preview/cv-preview.{html,pdf,png} or cl-preview.{html,pdf,png}
 
 import { readFileSync, mkdirSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { cvTextToHtml } from '../lib/cv-templates.js';
+import { cvTextToHtml, coverLetterToHtml } from '../lib/cv-templates.js';
 import { launchForPdf, PDF_OPTIONS } from '../lib/browser.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const PREVIEW_DIR = join(ROOT, 'data', 'cv-preview');
 
-// Parse --index flag (default 0) and --sample flag
+// Parse flags
 const indexArg = process.argv.findIndex(a => a === '--index');
 const queueIndex = indexArg >= 0 ? parseInt(process.argv[indexArg + 1]) || 0 : 0;
 const useSample = process.argv.includes('--sample');
+const renderCL = process.argv.includes('--cl');
 
 const SAMPLE_CV = `PROFESSIONAL SUMMARY
 Senior AI/ML Engineer with 6+ years of experience designing and deploying production machine learning systems. Specialized in NLP, recommendation engines, and real-time inference pipelines serving 10M+ daily requests. Proven track record of reducing model latency by 40% and increasing prediction accuracy by 15% through novel architecture design and systematic experimentation.
@@ -66,41 +67,71 @@ Python, PyTorch, TensorFlow, scikit-learn, Transformers, spaCy, SQL, PostgreSQL,
 LANGUAGES
 English (C1), Polish (native), German (B1)`;
 
+const SAMPLE_CL = `Dear Hiring Team at DataMind AI,
+
+The Senior ML Engineer position caught my attention because it directly aligns with my six years of building production machine learning systems — from NLP pipelines processing 120+ document categories to real-time recommendation engines serving millions of users daily. Your focus on MLOps infrastructure and team leadership mirrors exactly where my career has been heading.
+
+At TechFlow Solutions, I built and optimized the NLP pipeline that became the backbone of our document classification product, achieving 94% F1-score and reducing inference latency from 200ms to 45ms through model quantization and ONNX conversion. More recently at InnoSoft, I designed the CI/CD infrastructure for 15 microservices and built monitoring dashboards that cut our mean time to recovery from 45 minutes to 12 minutes. These experiences taught me that production ML is as much about reliable infrastructure as it is about model accuracy.
+
+What I find particularly compelling about this role is the emphasis on distributed training and cost optimization on AWS. I have hands-on experience with SageMaker spot instance orchestration and have contributed to open-source tooling for hyperparameter tuning with resource-aware scheduling. I would bring both the technical depth to architect scalable ML pipelines and the mentoring mindset to help grow your engineering team.
+
+I'd welcome the chance to discuss how my background in production ML systems and infrastructure optimization could support your team's work on the recommendation platform.
+
+Best regards,
+Kamil Piorkowski`;
+
 async function main() {
   mkdirSync(PREVIEW_DIR, { recursive: true });
 
-  let cvText, profile, label;
+  const prefix = renderCL ? 'cl-preview' : 'cv-preview';
+  let text, profile, job, label;
 
-  if (useSample) {
-    cvText = SAMPLE_CV;
-    profile = { fullName: 'Kamil Piorkowski' };
-    label = 'Sample CV (rich content)';
+  if (renderCL) {
+    // Cover Letter mode
+    if (useSample) {
+      text = SAMPLE_CL;
+      profile = { fullName: 'Kamil Piorkowski', email: 'kamil@example.com', location: 'Warsaw, Poland', title: 'Senior ML Engineer' };
+      job = { title: 'Senior ML Engineer', company: 'DataMind AI' };
+      label = 'Sample Cover Letter';
+    } else {
+      const queue = JSON.parse(readFileSync(join(ROOT, 'data', 'apply-queue.json'), 'utf-8')).queue;
+      const entry = queue[queueIndex];
+      if (!entry?.coverLetter) {
+        console.error(`Entry ${queueIndex} has no coverLetter`);
+        process.exit(1);
+      }
+      text = entry.coverLetter;
+      profile = entry.profile || {};
+      job = { title: entry.jobTitle, company: entry.company || '' };
+      label = `CL: ${entry.jobTitle} (${entry.portal})`;
+    }
   } else {
-    // Load cvText + profile from apply-queue.json
-    const queue = JSON.parse(readFileSync(join(ROOT, 'data', 'apply-queue.json'), 'utf-8')).queue;
-    if (!queue.length) {
-      console.error('No entries in apply-queue.json');
-      process.exit(1);
+    // CV mode
+    if (useSample) {
+      text = SAMPLE_CV;
+      profile = { fullName: 'Kamil Piorkowski' };
+      label = 'Sample CV (rich content)';
+    } else {
+      const queue = JSON.parse(readFileSync(join(ROOT, 'data', 'apply-queue.json'), 'utf-8')).queue;
+      if (!queue.length) { console.error('No entries in apply-queue.json'); process.exit(1); }
+      const entry = queue[queueIndex];
+      if (!entry?.cvText) { console.error(`Entry ${queueIndex} has no cvText`); process.exit(1); }
+      text = entry.cvText;
+      profile = entry.profile || {};
+      label = `${entry.jobTitle} (${entry.portal})`;
     }
-    const entry = queue[queueIndex];
-    if (!entry?.cvText) {
-      console.error(`Entry ${queueIndex} has no cvText`);
-      process.exit(1);
-    }
-    cvText = entry.cvText;
-    profile = entry.profile || {};
-    label = `${entry.jobTitle} (${entry.portal})`;
   }
 
-  console.log(`Rendering CV for: ${label}`);
-  console.log(`cvText length: ${cvText.length} chars`);
+  console.log(`Rendering ${renderCL ? 'Cover Letter' : 'CV'} for: ${label}`);
+  console.log(`Text length: ${text.length} chars`);
 
   // Render to HTML
-  const html = cvTextToHtml(cvText, profile);
+  const html = renderCL
+    ? coverLetterToHtml(text, profile, job)
+    : cvTextToHtml(text, profile);
 
-  // Save raw HTML for inspection
-  writeFileSync(join(PREVIEW_DIR, 'cv-preview.html'), html);
-  console.log(`Saved: ${join(PREVIEW_DIR, 'cv-preview.html')}`);
+  writeFileSync(join(PREVIEW_DIR, `${prefix}.html`), html);
+  console.log(`Saved: ${join(PREVIEW_DIR, `${prefix}.html`)}`);
 
   // Launch Puppeteer, render PDF + PNG
   let browser;
@@ -111,20 +142,18 @@ async function main() {
 
     await page.setContent(html, { waitUntil: 'networkidle0' });
 
-    // PDF
     const pdfBuffer = await page.pdf(PDF_OPTIONS);
-    const pdfPath = join(PREVIEW_DIR, 'cv-preview.pdf');
+    const pdfPath = join(PREVIEW_DIR, `${prefix}.pdf`);
     writeFileSync(pdfPath, pdfBuffer);
     console.log(`Saved: ${pdfPath}`);
 
-    // PNG screenshot (full page, A4 dimensions)
-    await page.setViewport({ width: 794, height: 1123 }); // A4 at 96dpi
+    await page.setViewport({ width: 794, height: 1123 });
     const pngBuffer = await page.screenshot({ fullPage: true, type: 'png' });
-    const pngPath = join(PREVIEW_DIR, 'cv-preview.png');
+    const pngPath = join(PREVIEW_DIR, `${prefix}.png`);
     writeFileSync(pngPath, pngBuffer);
     console.log(`Saved: ${pngPath}`);
 
-    console.log('\nDone. Open cv-preview.png to review visuals.');
+    console.log(`\nDone. Open ${prefix}.png to review visuals.`);
   } finally {
     if (browser) await browser.close();
   }
