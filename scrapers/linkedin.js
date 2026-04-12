@@ -157,6 +157,15 @@ export async function scrape(config = {}) {
           );
           const salary = parseSalaryText(salaryRaw);
 
+          // LinkedIn's public job search API exposes no portal-published expiry
+          // (confirmed: zero `expir`/`deadline`/`valid`/`close` tokens in card HTML).
+          // Synthesize from `postedDate + 30d` — the typical listing window.
+          const postedDate = dateStr || new Date().toISOString();
+          const postedMs = new Date(postedDate).getTime();
+          const syntheticExpiry = Number.isFinite(postedMs)
+            ? new Date(postedMs + 30 * 24 * 60 * 60 * 1000).toISOString()
+            : null;
+
           const jobEntry = {
             title,
             company: company || 'Unknown',
@@ -170,8 +179,8 @@ export async function scrape(config = {}) {
             description: title,
             url: link.split('?')[0] || 'https://linkedin.com/jobs',
             source: 'linkedin',
-            postedDate: dateStr || new Date().toISOString(),
-            expiresAt: null, // LinkedIn does not expose expiry dates on public API
+            postedDate,
+            expiresAt: syntheticExpiry,
             scrapedAt: new Date().toISOString()
           };
           if (!aiMatch && isBroadQuery) jobEntry._needsClassification = true;

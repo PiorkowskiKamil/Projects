@@ -32,6 +32,7 @@ export async function scrape(config = {}) {
   try {
     for (const { slug: categorySlug, broad: isBroadPass } of slugPasses) {
     for (let page = 1; page <= 10; page++) {
+      try {
       // Try the v2 API with query params for Warsaw + category
       const params = new URLSearchParams({
         slug: categorySlug,
@@ -113,7 +114,10 @@ export async function scrape(config = {}) {
           url: `https://justjoin.it/offers/${offer.slug || offer.id}`,
           source: 'justjoin.it',
           postedDate: offer.publishedAt || offer.published_at || new Date().toISOString(),
-          expiresAt: offer.expiresAt || offer.validTo || null,
+          // justjoin.it v2 API exposes real portal-published expiry as `expiredAt`.
+          // Fallback: `publishedAt + 30d` — matches the typical listing window.
+          expiresAt: offer.expiredAt
+            || (offer.publishedAt ? new Date(new Date(offer.publishedAt).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : null),
           scrapedAt: new Date().toISOString()
         };
         if (!aiMatch && isBroadPass) jobEntry._needsClassification = true;
@@ -131,6 +135,10 @@ export async function scrape(config = {}) {
       // Delay between pages to be polite
       if (page < 10) {
         await new Promise(r => setTimeout(r, 1000));
+      }
+      } catch (err) {
+        console.error(`[justjoin.it] Error on page ${page} for slug "${categorySlug}":`, err.message);
+        continue;
       }
     }
     } // end slugPasses loop
@@ -200,7 +208,8 @@ async function scrapeFallback() {
         url: `https://justjoin.it/offers/${offer.id}`,
         source: 'justjoin.it',
         postedDate: offer.published_at || new Date().toISOString(),
-        expiresAt: offer.expires_at || offer.valid_to || null,
+        expiresAt: offer.expired_at || offer.expires_at
+          || (offer.published_at ? new Date(new Date(offer.published_at).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : null),
         scrapedAt: new Date().toISOString()
       });
     }

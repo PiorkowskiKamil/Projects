@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish job portals, scores matches against user profile, and manages application pipeline.
 
 ## Architecture
-- **Backend**: Node.js + Express (`server.js`, 2,011 lines)
-- **Frontend**: Vanilla JS (`app.js`, 3,544 lines), no frameworks
+- **Backend**: Node.js + Express (`server.js`, ~3,300 lines), binds to `127.0.0.1` only
+- **Frontend**: Vanilla JS modularized into `js/` (13 files, ~4,000 lines total), no frameworks
 - **Scraping**: Puppeteer + Cheerio + direct API calls (`scrapers/`)
 - **AI**: Anthropic Claude SDK — Haiku for classification, Sonnet for generation
 - **Storage**: File-based JSON in `data/`
@@ -18,7 +18,7 @@ AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish jo
 ```
 server.js              Express API, AI endpoints, credential vault
 scrape.js              Scrape orchestration, dedup, salary estimation
-app.js                 Client-side dashboard, scoring, rendering
+js/                    Client-side modules (utils, state, scoring, profile, filters, rendering, modal, ai, actions, notifications, scrape, autoapply, init)
 index.html             UI structure
 styles.css             Dark/light theme, responsive layout
 scrapers/*.js          7 portal scrapers + classifier + keywords
@@ -80,7 +80,7 @@ Every feature team **must** include these three members:
 
 | Agent | Definition | Owns |
 |---|---|---|
-| `frontend-architect` | `.claude/agents/frontend-architect.md` | `app.js`, `index.html`, `styles.css` |
+| `frontend-architect` | `.claude/agents/frontend-architect.md` | `js/`, `index.html`, `styles.css` |
 | `backend-engineer` | `.claude/agents/backend-engineer.md` | `server.js`, `appliers/orchestrator.js` |
 | `feature-tester` | `.claude/agents/feature-tester.md` | `scripts/ui-test-harness.js` (read-only on all else) |
 
@@ -231,6 +231,5 @@ After completing code changes, run three parallel reviews:
 Fix identified issues after analysis. Use `/simplify` to trigger.
 
 ## Known Issues
-- 5/7 scrapers return empty skills arrays
-- `app.js` is a 3,544-line monolith — needs modularization
-- Pracuj.pl salary parsing doesn't handle Polish decimal format
+- Indeed/LinkedIn/Bulldogjob skills extraction is thin (snippet/card text only, no job body) — yields 0–3 skills per job
+- Pracuj.pl salary parsing may not handle all Polish formats (day-rates, unusual decimal shapes) — collect failing examples before touching

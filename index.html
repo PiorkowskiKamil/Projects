@@ -495,7 +495,7 @@
 
         <div class="settings-section">
           <h3>Portal Credentials</h3>
-          <p class="hint">Stored encrypted on disk. Used to log in automatically during auto-apply.</p>
+          <p class="hint">Email/password stored encrypted. To enable auto-apply, click Login below to open a browser, sign in manually, then click Done to capture your session.</p>
           <div id="credentialForms">
             <div class="credential-row" data-portal="linkedin">
               <span class="cred-portal-name">LinkedIn</span>
@@ -504,6 +504,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('linkedin')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-linkedin" onclick="verifyCredential('linkedin')">Test</button>
+              <div class="session-row" data-portal="linkedin">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('linkedin')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('linkedin')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="pracuj.pl">
               <span class="cred-portal-name">Pracuj.pl</span>
@@ -512,6 +517,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('pracuj.pl')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-pracuj.pl" onclick="verifyCredential('pracuj.pl')">Test</button>
+              <div class="session-row" data-portal="pracuj.pl">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('pracuj.pl')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('pracuj.pl')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="justjoin.it">
               <span class="cred-portal-name">JustJoin.it</span>
@@ -520,6 +530,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('justjoin.it')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-justjoin.it" onclick="verifyCredential('justjoin.it')">Test</button>
+              <div class="session-row" data-portal="justjoin.it">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('justjoin.it')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('justjoin.it')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="rocketjobs">
               <span class="cred-portal-name">RocketJobs</span>
@@ -528,6 +543,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('rocketjobs')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-rocketjobs" onclick="verifyCredential('rocketjobs')">Test</button>
+              <div class="session-row" data-portal="rocketjobs">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('rocketjobs')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('rocketjobs')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="nofluffjobs">
               <span class="cred-portal-name">NoFluffJobs</span>
@@ -536,6 +556,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('nofluffjobs')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-nofluffjobs" onclick="verifyCredential('nofluffjobs')">Test</button>
+              <div class="session-row" data-portal="nofluffjobs">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('nofluffjobs')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('nofluffjobs')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="indeed">
               <span class="cred-portal-name">Indeed</span>
@@ -544,6 +569,11 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('indeed')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-indeed" onclick="verifyCredential('indeed')">Test</button>
+              <div class="session-row" data-portal="indeed">
+                <span class="session-status session-none">No session</span>
+                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('indeed')">Login</button>
+                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('indeed')" style="display:none">Done</button>
+              </div>
             </div>
             <div class="credential-row" data-portal="bulldogjob">
               <span class="cred-portal-name">BulldogJob</span>
@@ -552,6 +582,9 @@
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" onclick="saveCredential('bulldogjob')">Save</button>
               <button class="btn-sm btn-verify-cred" id="verifyBtn-bulldogjob" onclick="verifyCredential('bulldogjob')">Test</button>
+              <div class="session-row" data-portal="bulldogjob">
+                <span class="session-status session-none" style="font-style:italic">No login needed</span>
+              </div>
             </div>
           </div>
         </div>
@@ -605,6 +638,7 @@
   <script src="js/scoring.js"></script>
   <script src="js/profile.js"></script>
   <script src="js/filters.js"></script>
+  <script src="js/analytics.js"></script>
   <script src="js/rendering.js"></script>
   <script src="js/modal.js"></script>
   <script src="js/ai.js"></script>

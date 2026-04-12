@@ -3,12 +3,15 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { ApplyError, cleanupOldScreenshots } from './base.js';
+import { atomicWriteJsonSync } from '../lib/atomic-write.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, '..', 'data');
 const QUEUE_PATH = join(DATA_DIR, 'apply-queue.json');
 const LOG_PATH = join(DATA_DIR, 'apply-log.json');
-const RATE_LIMITS_PATH = join(DATA_DIR, 'rate-limits.json');
+let _rateLimitsPath = join(DATA_DIR, 'rate-limits.json');
+export function setRateLimitsPath(p) { _rateLimitsPath = p; }
+function getRateLimitsPath() { return _rateLimitsPath; }
 
 // ── Queue persistence ─────────────────────────────────────────
 
@@ -28,7 +31,7 @@ export function loadQueue() {
 
 export function saveQueue(data) {
   mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(QUEUE_PATH, JSON.stringify(data, null, 2));
+  atomicWriteJsonSync(QUEUE_PATH, data);
 }
 
 // ── Apply log (append-only history) ───────────────────────────
@@ -43,7 +46,7 @@ function appendToLog(entry) {
   log.unshift(entry);
   // Keep last 500 entries
   if (log.length > 500) log.length = 500;
-  writeFileSync(LOG_PATH, JSON.stringify(log, null, 2));
+  atomicWriteJsonSync(LOG_PATH, log);
 }
 
 export function getLog(limit = 50) {
@@ -205,14 +208,14 @@ const CIRCUIT_DELAY_3  = 5  * 60 * 1000;  // 5 min
 const CIRCUIT_SKIP_5   = 30 * 60 * 1000;  // 30 min
 
 function loadRateLimits() {
-  try { return JSON.parse(readFileSync(RATE_LIMITS_PATH, 'utf-8')); }
+  try { return JSON.parse(readFileSync(getRateLimitsPath(), 'utf-8')); }
   catch { return {}; }
 }
 
 function saveRateLimits(state) {
   try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(RATE_LIMITS_PATH, JSON.stringify(state, null, 2));
+    mkdirSync(dirname(getRateLimitsPath()), { recursive: true });
+    atomicWriteJsonSync(getRateLimitsPath(), state);
   } catch { /* non-fatal */ }
 }
 

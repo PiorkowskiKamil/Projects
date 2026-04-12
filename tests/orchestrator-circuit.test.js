@@ -9,36 +9,35 @@ import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+import { tmpdir } from 'os';
+
 import {
   checkCircuitBreaker,
   recordCircuitSuccess,
   recordCircuitFailure,
   getRateLimitStats,
+  setRateLimitsPath,
 } from '../appliers/orchestrator.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const RATE_LIMITS_PATH = join(__dirname, '..', 'data', 'rate-limits.json');
+
+// Use a temp file so tests don't touch the real data/rate-limits.json
+const RATE_LIMITS_PATH = join(tmpdir(), `rate-limits-test-${process.pid}.json`);
+setRateLimitsPath(RATE_LIMITS_PATH);
 
 // ── Test isolation helpers ────────────────────────────────────────────────────
 
-let originalContents = null;
-
 beforeEach(() => {
-  // Snapshot current file (may not exist)
-  originalContents = existsSync(RATE_LIMITS_PATH)
-    ? readFileSync(RATE_LIMITS_PATH, 'utf-8')
-    : null;
   // Start each test from a clean state (no rate limits)
   if (existsSync(RATE_LIMITS_PATH)) unlinkSync(RATE_LIMITS_PATH);
 });
 
-afterEach(() => {
-  // Restore original file state
-  if (originalContents !== null) {
-    writeFileSync(RATE_LIMITS_PATH, originalContents);
-  } else if (existsSync(RATE_LIMITS_PATH)) {
-    unlinkSync(RATE_LIMITS_PATH);
-  }
+afterAll(() => {
+  // Clean up temp file
+  if (existsSync(RATE_LIMITS_PATH)) unlinkSync(RATE_LIMITS_PATH);
+  // Also clean up any .tmp sibling from atomic writes
+  const tmp = RATE_LIMITS_PATH + '.tmp';
+  if (existsSync(tmp)) unlinkSync(tmp);
 });
 
 // Use a unique portal name per describe block to avoid cross-test bleed

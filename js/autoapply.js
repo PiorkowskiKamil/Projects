@@ -245,6 +245,34 @@ async function saveCredential(portal) {
   }
 }
 
+async function verifyCredential(portal) {
+  const btn = document.getElementById(`verifyBtn-${portal}`);
+  if (!btn) return;
+  const origText = btn.textContent;
+  btn.textContent = '...';
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/credentials/${portal}/verify`, { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      btn.textContent = 'OK';
+      btn.style.color = '#4CAF50';
+      showToast(`${portal}: session verified`, 'success');
+    } else {
+      btn.textContent = 'Fail';
+      btn.style.color = '#f44336';
+      showToast(`${portal}: ${data.error || 'not logged in'}`, 'error');
+    }
+  } catch {
+    btn.textContent = 'Err';
+    btn.style.color = '#f44336';
+    showToast(`${portal}: verification failed`, 'error');
+  }
+  btn.disabled = false;
+  setTimeout(() => { btn.textContent = origText; btn.style.color = ''; }, 15000);
+  loadSessionStatus();
+}
+
 let sessionStatus = {};
 
 async function loadSessionStatus() {
@@ -298,6 +326,28 @@ async function startPortalLogin(portal) {
     showToast(`Browser opened for ${portal} — log in manually, then click "Done"`, 'info');
     if (loginBtn) loginBtn.style.display = 'none';
     if (captureBtn) { captureBtn.style.display = 'inline-block'; captureBtn.dataset.sessionId = data.sessionId; }
+    // Countdown timer — browser auto-closes after 5 min
+    const statusEl = row?.querySelector('.session-status');
+    if (statusEl) {
+      let remaining = 300;
+      statusEl.textContent = `Browser open — 5:00 remaining`;
+      statusEl.className = 'session-status session-active';
+      const timer = setInterval(() => {
+        remaining--;
+        if (remaining <= 0) {
+          clearInterval(timer);
+          statusEl.textContent = 'Timed out — try again';
+          statusEl.className = 'session-status session-expired';
+          if (captureBtn) captureBtn.style.display = 'none';
+          if (loginBtn) loginBtn.style.display = 'inline-block';
+          return;
+        }
+        const m = Math.floor(remaining / 60);
+        const s = String(remaining % 60).padStart(2, '0');
+        statusEl.textContent = `Browser open — ${m}:${s} remaining`;
+      }, 1000);
+      row.dataset.countdownTimer = timer;
+    }
   } catch (err) {
     showToast(`Failed to open browser: ${err.message}`, 'error');
   } finally {
@@ -311,6 +361,11 @@ async function capturePortalSession(portal) {
   const captureBtn = row?.querySelector('.btn-capture-session');
 
   if (captureBtn) { captureBtn.disabled = true; captureBtn.textContent = 'Capturing...'; }
+  // Clear countdown timer
+  if (row?.dataset.countdownTimer) {
+    clearInterval(parseInt(row.dataset.countdownTimer));
+    delete row.dataset.countdownTimer;
+  }
 
   try {
     const res = await fetch('/api/session/capture', {

@@ -2,6 +2,7 @@
 import { writeFileSync, readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { atomicWriteSync, atomicWriteJsonSync } from './lib/atomic-write.js';
 
 import { scrape as scrapeJustjoin } from './scrapers/justjoin.js';
 import { scrape as scrapeNofluff } from './scrapers/nofluffjobs.js';
@@ -10,8 +11,10 @@ import { scrape as scrapeBulldog } from './scrapers/bulldogjob.js';
 import { scrape as scrapeRocket } from './scrapers/rocketjobs.js';
 import { scrape as scrapeLinkedin } from './scrapers/linkedin.js';
 import { scrape as scrapeIndeed } from './scrapers/indeed.js';
+import { scrape as scrapeGoworkJobs } from './scrapers/gowork-jobs.js';
 import { fetchRatings } from './scrapers/gowork.js';
 import { classifyJobs } from './scrapers/classifier.js';
+import { extractSkills } from './scrapers/extract-skills.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = join(__dirname, 'data', 'jobs.json');
@@ -56,7 +59,8 @@ const ALL_SCRAPERS = [
   { name: 'bulldogjob',  fn: scrapeBulldog },
   { name: 'rocketjobs',  fn: scrapeRocket },
   { name: 'linkedin',    fn: scrapeLinkedin },
-  { name: 'indeed',      fn: scrapeIndeed }
+  { name: 'indeed',      fn: scrapeIndeed },
+  { name: 'gowork',      fn: scrapeGoworkJobs }
 ];
 
 // ── Deduplication ──────────────────────────────────────────────
@@ -318,15 +322,41 @@ export async function runScrape(sourceFilter, config = {}) {
     })
   );
 
+  // ── Job shape validation ────────────────────────────────────
+  function validateJobShape(job) {
+    if (!job.title || typeof job.title !== 'string' || !job.title.trim()) return 'missing/empty title';
+    if (!job.url || typeof job.url !== 'string' || !job.url.startsWith('http')) return 'missing/invalid url';
+    if (!job.source || typeof job.source !== 'string' || !job.source.trim()) return 'missing/empty source';
+    return null;
+  }
+
   // Process results
   for (const result of results) {
     const { name, jobs, status, error } = result.value || result.reason || {};
     const sourceJobs = jobs || [];
 
+    // Filter out malformed jobs before dedup
+    const validJobs = [];
+    let invalidCount = 0;
+    for (const job of sourceJobs) {
+      const issue = validateJobShape(job);
+      if (issue) {
+        console.warn(`[${name}] Skipping invalid job: ${issue}`, job.title || '(no title)');
+        invalidCount++;
+      } else {
+        validJobs.push(job);
+      }
+    }
+    if (invalidCount > 0) {
+      console.log(`[${name}] Filtered out ${invalidCount} invalid jobs`);
+    }
+
     let newCount = 0;
     let dupCount = 0;
+    let richnessMerged = 0;
+    let backfilled = 0;
 
-    for (const job of sourceJobs) {
+    for (const job of validJobs) {
       // Skip senior-level jobs
       if (job.experience === 'senior') continue;
       if (job.experience === 'mid' && isSeniorByTitle(job.title)) continue;
@@ -338,6 +368,10 @@ export async function runScrape(sourceFilter, config = {}) {
           const preserved = { id: dup.id, status: dup.status, notes: dup.notes, lastSeenAt: dup.lastSeenAt, missedRuns: dup.missedRuns };
           Object.assign(dup, job, preserved);
           dup.lastSeenAt = new Date().toISOString();
+          richnessMerged++;
+        } else {
+          // Backfill fields the existing job is missing even when it wins on richness
+          if (!dup.expiresAt && job.expiresAt) { dup.expiresAt = job.expiresAt; backfilled++; }
         }
         dupCount++;
         continue;
@@ -363,12 +397,23 @@ export async function runScrape(sourceFilter, config = {}) {
       source: name,
       status: status || 'completed',
       found: sourceJobs.length,
-      qualified: sourceJobs.length,
+      invalid: invalidCount,
+      qualified: validJobs.length,
       duplicates: dupCount,
+      richnessMerged,
+      backfilled,
       new: newCount,
       error: error || null
     });
   }
+
+  // ── Dedup telemetry summary ─────────────────────────────────
+  const totalIncoming = runResults.reduce((s, r) => s + r.found, 0);
+  const totalInvalid = runResults.reduce((s, r) => s + r.invalid, 0);
+  const totalDups = runResults.reduce((s, r) => s + r.duplicates, 0);
+  const totalMerged = runResults.reduce((s, r) => s + r.richnessMerged, 0);
+  const totalBackfilled = runResults.reduce((s, r) => s + r.backfilled, 0);
+  console.log(`[dedup] Telemetry: ${totalIncoming} incoming → ${totalInvalid} invalid, ${allNewJobs.length} new, ${totalDups} duplicates (${totalMerged} richness-merged, ${totalBackfilled} backfilled)`);
 
   // ── LLM classification of borderline jobs ───────────────────
   const candidateJobs = allNewJobs.filter(j => j._needsClassification);
@@ -385,6 +430,59 @@ export async function runScrape(sourceFilter, config = {}) {
   }
   // Clean up internal flag
   for (const job of allNewJobs) delete job._needsClassification;
+
+  // ── Skill enrichment via detail-page fetch (opt-in) ────────
+  const THIN_SKILL_SOURCES = new Set(['indeed', 'linkedin', 'bulldogjob']);
+  if (process.env.ENRICH_SKILLS === 'true') {
+    const thinJobs = allNewJobs.filter(j => THIN_SKILL_SOURCES.has(j.source) && (!j.skills || j.skills.length < 3));
+    if (thinJobs.length > 0) {
+      console.log(`[enrich] Enriching ${thinJobs.length} thin-skill jobs via Firecrawl...`);
+      const FIRECRAWL_URL = process.env.FIRECRAWL_URL || 'http://localhost:3002';
+      const FIRECRAWL_KEY = process.env.FIRECRAWL_KEY || 'fc-test';
+      let enriched = 0;
+
+      for (const job of thinJobs) {
+        try {
+          const res = await fetch(`${FIRECRAWL_URL}/v1/scrape`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${FIRECRAWL_KEY}`
+            },
+            body: JSON.stringify({ url: job.url, formats: ['markdown'] }),
+            signal: AbortSignal.timeout(30000)
+          });
+
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (!data.success) continue;
+
+          const markdown = data.data?.markdown || '';
+          if (markdown.length < 50) continue;
+
+          const newSkills = extractSkills(markdown);
+          if (newSkills.length > 0) {
+            const existingNames = new Set((job.skills || []).map(s => (s.name || s).toLowerCase()));
+            const additions = newSkills.filter(s => !existingNames.has(s.name.toLowerCase()));
+            if (additions.length > 0) {
+              job.skills = [...(job.skills || []), ...additions];
+              enriched++;
+            }
+          }
+
+          // Update description if it was just the title
+          if (job.description === job.title && markdown.length > 100) {
+            job.description = markdown.slice(0, 500);
+          }
+
+          await new Promise(r => setTimeout(r, 1500));
+        } catch (err) {
+          console.warn(`[enrich] Failed for ${job.url}: ${err.message}`);
+        }
+      }
+      console.log(`[enrich] Enriched ${enriched}/${thinJobs.length} jobs with additional skills`);
+    }
+  }
 
   // ── Expiry tracking ────────────────────────────────────────
   // Build a set of titles+companies from this scrape for "seen" detection
@@ -475,12 +573,12 @@ export async function runScrape(sourceFilter, config = {}) {
 
   // Save
   const output = { jobs: mergedJobs, runs };
-  writeFileSync(DATA_PATH, JSON.stringify(output, null, 2));
-  writeFileSync(RUNS_PATH, JSON.stringify(runs, null, 2));
+  atomicWriteJsonSync(DATA_PATH, output);
+  atomicWriteJsonSync(RUNS_PATH, runs);
 
   // Also update the mock-jobs files for backwards compat
-  writeFileSync(join(__dirname, 'data', 'mock-jobs.json'), JSON.stringify(output, null, 2));
-  writeFileSync(
+  atomicWriteJsonSync(join(__dirname, 'data', 'mock-jobs.json'), output);
+  atomicWriteSync(
     join(__dirname, 'data', 'mock-jobs.js'),
     `// Auto-generated by scraper — ${new Date().toISOString()}\nwindow.MOCK_DATA = ${JSON.stringify(output, null, 2)};`
   );

@@ -33,6 +33,7 @@ export async function scrape(config = {}) {
     // regardless of page/limit params. We deduplicate by post ID and stop early when a
     // page returns the full set (> 1000 items) since further pages would be identical.
     for (let page = 1; page <= 10; page++) {
+      try {
       const res = await fetch(`${API_URL}?page=${page}&limit=100&criteria=city%3Dwarszawa%20category%3Dartificial-intelligence,data`, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -113,7 +114,16 @@ export async function scrape(config = {}) {
             if (typeof raw === 'number') return new Date(raw).toISOString();
             return raw;
           })(),
-          expiresAt: post.expiresAt || post.validUntil || null,
+          // nofluffjobs API has no portal-published expiry field (only `posted`
+          // and `renewed` numeric timestamps). Synthesize from the most recent
+          // publish/renew + 30d — matches the typical listing window for the
+          // portal and mirrors the synthetic approach used in the HTML fallback.
+          expiresAt: (() => {
+            const base = post.renewed || post.posted;
+            if (!base) return null;
+            const ms = typeof base === 'number' ? base : new Date(base).getTime();
+            return Number.isFinite(ms) ? new Date(ms + 30 * 24 * 60 * 60 * 1000).toISOString() : null;
+          })(),
           scrapedAt: new Date().toISOString()
         });
       }
@@ -129,6 +139,10 @@ export async function scrape(config = {}) {
 
       // 1s delay between pages to be polite
       if (page < 10) await new Promise(r => setTimeout(r, 1000));
+      } catch (err) {
+        console.error(`[nofluffjobs] Error on page ${page}:`, err.message);
+        continue;
+      }
     }
 
     console.log(`[nofluffjobs] Found ${results.length} AI jobs`);

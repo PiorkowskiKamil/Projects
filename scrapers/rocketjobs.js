@@ -91,7 +91,10 @@ export async function scrape(config = {}) {
           url: `https://rocketjobs.pl/oferta-pracy/${offer.slug}`,
           source: 'rocketjobs',
           postedDate: offer.publishedAt || new Date().toISOString(),
-          expiresAt: offer.expiresAt || offer.validTo || null,
+          // rocketjobs (same v2 API as justjoin.it) exposes real expiry as `expiredAt`.
+          // Fallback: `publishedAt + 30d`.
+          expiresAt: offer.expiredAt
+            || (offer.publishedAt ? new Date(new Date(offer.publishedAt).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : null),
           scrapedAt: new Date().toISOString()
         });
       }

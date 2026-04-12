@@ -105,6 +105,7 @@ async function loadData() {
   scoreAllJobs();
   injectSourceLogos();
   loadProfileForm();
+  restoreFilterState();
   render();
   loadSkillClusters().then(() => renderSkillGap()).catch(() => {});
   queueHighScoreJobs().catch(() => {});

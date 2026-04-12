@@ -119,8 +119,35 @@ function clearAllFilters() {
   if (salMin) salMin.value = '';
   if (salMax) salMax.value = '';
   visibleCount = 50;
+  try { localStorage.removeItem(FILTER_STATE_KEY); } catch {}
   updateFilterCountBadge();
   render();
+}
+
+function getActiveFilterLabels() {
+  const labels = [];
+  const types = getCheckedValues('filterType');
+  if (types.length) labels.push(types.map(t => capitalize(t)).join(', '));
+  const exps = getCheckedValues('filterExperience');
+  if (exps.length) labels.push(exps.map(e => capitalize(e)).join(', '));
+  const contracts = getCheckedValues('filterContract');
+  if (contracts.length) labels.push(contracts.map(c => capitalize(c)).join(', '));
+  const statuses = getCheckedValues('filterStatus');
+  if (statuses.length) labels.push(statuses.map(s => capitalize(s)).join(', '));
+  const sources = [...document.querySelectorAll('.source-toggle.active')].map(b => b.dataset.source);
+  if (sources.length) labels.push(sources.join(', '));
+  const rating = document.querySelector('input[name="minRating"]:checked');
+  if (rating && rating.value !== '') labels.push('Rating ' + rating.value + '+');
+  if (document.getElementById('hideUnrated')?.checked) labels.push('Hide unrated');
+  if (document.getElementById('useProfileFilters')?.checked) labels.push('Profile filters');
+  if (document.getElementById('hideOutsourcing')?.checked) labels.push('Hide outsourcing');
+  const search = document.getElementById('searchInput').value.trim();
+  if (search) labels.push('"' + search + '"');
+  const salMin = parseInt(document.getElementById('filterSalaryMin')?.value) || 0;
+  const salMax = parseInt(document.getElementById('filterSalaryMax')?.value) || 0;
+  if (salMin > 0) labels.push('Min ' + (salMin / 1000).toFixed(0) + 'k');
+  if (salMax > 0) labels.push('Max ' + (salMax / 1000).toFixed(0) + 'k');
+  return labels;
 }
 
 function getActiveFilterCount() {
@@ -168,7 +195,7 @@ function captureFilterState() {
   };
 }
 
-function applyFilterState(preset) {
+function applyFilterStateNoRender(preset) {
   if (!preset) return;
   document.getElementById('searchInput').value = preset.search || '';
 
@@ -202,8 +229,33 @@ function applyFilterState(preset) {
   if (salMin) salMin.value = preset.salaryMin || '';
   const salMax = document.getElementById('filterSalaryMax');
   if (salMax) salMax.value = preset.salaryMax || '';
+}
 
+function applyFilterState(preset) {
+  applyFilterStateNoRender(preset);
   render();
+}
+
+const FILTER_STATE_KEY = 'ai-job-hunter-filters';
+
+function persistFilterState() {
+  try {
+    localStorage.setItem(FILTER_STATE_KEY, JSON.stringify(captureFilterState()));
+  } catch { /* quota exceeded — ignore */ }
+}
+
+function restoreFilterState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILTER_STATE_KEY));
+    if (!saved) return;
+    // Validate stale source values against current source toggle buttons
+    if (saved.sources && saved.sources.length) {
+      const validSources = new Set([...document.querySelectorAll('.source-toggle')].map(b => b.dataset.source));
+      saved.sources = saved.sources.filter(s => validSources.has(s));
+    }
+    // Apply UI state without triggering render (caller handles render)
+    applyFilterStateNoRender(saved);
+  } catch { /* corrupt data — ignore */ }
 }
 
 function savePreset() {

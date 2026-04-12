@@ -34,8 +34,15 @@ function parseSalaryFromJob(job) {
     if (min != null || max != null) return { min, max };
   }
 
-  // 2. Plain-text salary snippet fields — parse manually
-  const rawText = job.salarySnippet || job.salary || job.salaryText || '';
+  // 2. Plain-text salary snippet fields — parse manually.
+  // Indeed's `salarySnippet` is actually an object ({currency, salaryTextFormatted, source?, text?}),
+  // even when empty — so we must extract `.text` rather than use the object itself.
+  const coerceText = (v) => {
+    if (typeof v === 'string') return v;
+    if (v && typeof v === 'object') return typeof v.text === 'string' ? v.text : '';
+    return '';
+  };
+  const rawText = coerceText(job.salarySnippet) || coerceText(job.salary) || coerceText(job.salaryText);
   if (!rawText) return { min: null, max: null };
 
   const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(rawText);
@@ -143,6 +150,7 @@ export async function scrape(config = {}) {
             }
 
             for (const job of jobResults) {
+              try {
               const title = job.displayTitle || job.title || '';
               const company = job.company || '';
               const snippet = job.snippet || '';
@@ -181,6 +189,9 @@ export async function scrape(config = {}) {
               };
               if (!aiMatch && isBroadQuery) jobEntry._needsClassification = true;
               results.push(jobEntry);
+              } catch (jobErr) {
+                console.error(`[indeed] Skipping malformed job in "${query}" page ${pageNum + 1}:`, jobErr.message);
+              }
             }
           } catch (err) {
             console.error(`[indeed] Error parsing mosaic data:`, err.message);
