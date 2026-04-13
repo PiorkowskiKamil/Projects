@@ -2,65 +2,147 @@
 
 All notable changes to AI Job Hunter are documented here.
 
-## [Unreleased]
+## [1.2.0] - 2026-04-13
+
+### Security
+- **XSS elimination** — replaced all 91 inline `onclick` handlers across 7 files with `data-action` attributes and delegated event listeners; added `delegate()` utility to `js/utils.js`
 
 ### Added
-- **GoWork scraper** (`scrapers/gowork-jobs.js`) — 8th portal, uses DuckDuckGo site-search to bypass bot detection, enriches via Firecrawl
-- **Job shape validator** — rejects malformed jobs (missing title/url/source) before dedup in `scrape.js`
-- **Dedup telemetry** — logs per-run stats (new/merged/skipped/backfilled) to console and `data/runs.json`
-- **Skill enrichment** — opt-in detail-page fetching via Firecrawl for thin-skill sources (Indeed/LinkedIn/Bulldogjob); enable with `ENRICH_SKILLS=true`
-- **Per-page error isolation** — all scrapers now catch and log per-page/per-job failures without aborting the run
-- **Atomic JSON writes** (`lib/atomic-write.js`) — write-to-tmp-then-rename prevents data corruption on crash
-- **Puppeteer shared helpers** (`lib/browser.js`) — consolidated launch configs, user-agent, stealth setup
-- **CV template module** (`lib/cv-templates.js`) — extracted ~650 lines of prompt builders, parsers, and HTML rendering from `server.js`
-- **Empty-state filter breadcrumb** — shows active filter chips with "Clear all" when no jobs match
-- **Filter persistence** — filter state saved to localStorage, restored on page reload
-- **Analytics module** (`js/analytics.js`) — extracted ~480 lines of chart/stats code from `rendering.js`
-- **Login/Capture session UI** — session-row HTML for all 7 portals with Login/Done buttons, 5-minute countdown timer
-- **Test (Verify) button** — `verifyCredential()` checks portal session validity via `/api/credentials/:portal/verify`
+- **File-level locking** (`lib/file-lock.js`) — promise-based per-file mutex preventing concurrent write corruption; `lockedWriteJson()` and `lockedWriteJsonSync()`
+- **Background task tracking** — `Map<taskId, {status, error, startedAt}>` replaces fire-and-forget; `GET /api/background-tasks` endpoint for monitoring
+- **Job archival** (`lib/archive.js`) — `archiveExpiredJobs()` moves jobs >60 days old to `data/jobs-archive-YYYY-MM.json`; active jobs capped at 2,000
+- **Unified salary parser** (`lib/salary-parser.js`) — single source of truth replacing duplicate implementations in `server.js` and `scrapers/pracuj.js`; adds min>max swap validation
+- **Server module extraction** — `lib/credential-vault.js`, `lib/ai-pipeline.js`, `lib/webhooks.js` extracted from server.js (2,734 -> ~2,475 lines)
+- **Logger module** (`lib/logger.js`) — `log.info()`, `log.warn()`, `log.error()` with ISO timestamps and log levels
+- **Rescore endpoint** — `POST /api/rescore` re-scores all jobs with current profile using `lib/scoring.js` as single source of truth
+- **Environment validation** — `validateEnv()` at startup warns about missing `ANTHROPIC_API_KEY`, `MASTER_PASSWORD`, `FIRECRAWL_URL`
+- **Accessibility** — `aria-label` on icon buttons, `role="dialog"` + `aria-modal` on modals, `role="status"` + `aria-live="polite"` on toasts, focus trapping, keyboard navigation (Escape to close)
+- **Loading/empty/error states** — `showLoading()`, `showEmpty()`, `showError()` utilities; kanban empty state
+- **Integration tests** — 11 HTTP endpoint tests (`tests/api-integration.test.js`), 8 file I/O tests (`tests/file-io.test.js`)
 
 ### Changed
-- **Verify endpoint** — uses temporary headless browser instead of shared `getBrowserForPortal()`, closes after check; removes false-negative home-URL comparison
-- **Render pipeline** — single `getFiltered()` call per render pass instead of multiple redundant calls
-- **Test parallelism** — `jest.config.js` changed from `maxWorkers: 1` to `maxWorkers: '50%'` after fixing rate-limits.json test isolation
-- **Server binding** — `server.js` binds to `127.0.0.1` only (was `0.0.0.0`), closing LAN exposure
-- **expiresAt coverage** — all scrapers now populate expiry dates; Indeed/LinkedIn/Bulldogjob synthesize from posted date + 30 days
-- **Dedup merge** — backfills `expiresAt` from incoming jobs even when the existing job wins on richness score
-
-### Removed
-- **`app.js`** — deleted 4,055-line dead monolith; frontend was already modularized into `js/` (13 files)
+- **Apply queue** — `processing` boolean replaced with proper async mutex; all queue mutations locked
+- **Circuit breaker** — exponential backoff (`5min * 2^trips`, capped at 1hr) replaces fixed cooldown; resets on success
+- **Notification polling** — interval ID stored and cleared before re-creating (fixes memory leak)
+- **Scoring consolidation** — `lib/scoring.js` is single source of truth; client reads pre-computed `job.matchScore`
 
 ### Fixed
-- **Indeed parser** — `coerceText` helper + per-job try/catch in mosaic parse loop (was crashing on malformed cards)
-- **Indeed expiresAt** — was always null (referenced non-existent `expirationDate` field); now synthesized from `pubDate`
-- **Atomic write cleanup** — orphaned `.tmp` files cleaned up on write failure; parent directory created if missing
-- **Timer memory leaks** — `verifyCredential()` clears previous timeout on re-click; `startPortalLogin()` clears existing countdown before creating new one
-- **Null safety** — guarded `row.dataset` access in countdown timer assignment
-- **Test button display** — increased fail/error display from 4s to 15s so users can read the result
-- **justjoin.it/rocketjobs** — fixed `expiresAt` field name (was `expiresAt`, API returns `expiredAt`)
-- **nofluffjobs** — synthesized expiry from `(renewed || posted) + 30d`
-- **Rate-limits test race** — test now uses per-process temp file, no longer requires serial execution
+- Null dereference guards on job lookup (`server.js`), queue item URL (`orchestrator.js`), salary extraction (`pracuj.js`)
+- `.tmp` file cleanup on server startup
+- CLAUDE.md accuracy: maxWorkers 50% (not 1), line counts, test counts, file listings
+
+---
+
+## [1.1.0] - 2026-04-13
+
+### Added
+- **Day-rate detection** — all salary parsers (Pracuj, LinkedIn, Indeed) now detect `/dzień`, `/day`, `/dnia` and convert to monthly (* 21 working days)
+- **Bulldogjob detail pages** — `fetchJobDetail()` fetches full descriptions and additional skills from detail pages (up to 50 jobs, 500-1000ms polite delays)
+- **25 salary parser edge case tests** — Pracuj (8), Indeed (10), Bulldogjob (7) covering day rates, annual conversion, disguised annual, Polish formats
+
+### Fixed
+- Indeed `>100k` heuristic no longer double-divides when salary type is already `yearly`/`annual`
+- Indeed structured salary now handles `type: 'daily'`
+- LinkedIn confirmed: guest API does not expose salary on job cards (documented, selectors kept as future-proofing)
+
+### Changed
+- Exported `parseSalaryFromJob` from Indeed and `parseSalaryMoney` from Bulldogjob for testing
+
+---
+
+## [1.0.0] - 2026-04-12
+
+### Added
+- **Server-side scoring** (`lib/scoring.js`) — pre-computes `matchScore` after scrape, stores in `data/jobs.json`
+- **Profile sync API** — `GET/PUT /api/profile` endpoints; client pushes profile on save; server reads `data/profile.json`
+- **Cover letter PDF pipeline** — `coverLetterToHtml()` wired into 3 generation paths in `server.js`; PDFs saved to `data/cover-letters/`
+- **Dashboard freshness indicator** — time since last scrape with color coding (green <24h, yellow 1-3d, red >3d) and per-portal tooltip
+- **Profile export/import** — download profile as JSON, upload to restore; buttons in profile modal
+- **18 cluster scoring tests** — `buildClusterMap()`, `getCanonical()`, cluster-based matching
+- **NoFluffJobs detail fetch** — calls `/api/posting/{slug}` for jobs with empty descriptions (~56 jobs enriched)
+- **25 new skill clusters** — transformers, BERT, GPT variants, OpenCV, CUDA, C++, R, XGBoost, reinforcement learning, Elasticsearch, RabbitMQ, fine-tuning, CNN, RNN/LSTM, GitHub Actions, etc.
+- **LinkedIn description improvement** — card text (up to 500 chars) instead of title-only
+
+### Changed
+- Client-side `scoreAllJobs()` uses pre-computed `job.matchScore` when available
+
+---
+
+## [0.10.0] - 2026-04-12
+
+### Added
+- **CV template redesign** — navy/teal theme, sidebar identity block with avatar/name/title/contact, language dots (CEFR), skill tags, flexbox page-fill layout
+- **Cover letter HTML template** — `coverLetterToHtml()` with dark header, date/recipient block, justified body, sign-off with teal accent
+- **Visual iteration pipeline** — `scripts/render-cv-preview.js` with `--sample` and `--cl` flags for zero-cost template iteration
+- **Skill cluster expansion** — new clusters (RAG, MLOps, vector databases, embeddings, deep learning, prompt engineering, semantic search) + expanded existing clusters (LLM, Docker, Kubernetes, NLP, TensorFlow, scikit-learn, SQL, Pandas)
+- **Cluster-based scoring** — `getCanonical()` wired into `computeMatchScore()` and `renderTrends()` for semantic skill matching
+- **Acronym-aware title-casing** — known acronyms (AI, ML, SQL, etc.) stay uppercase in skill gap display
+- **"AI" added to default profile** — fixes gap analysis showing AI as missing despite having related skills
+
+### Fixed
+- Profile name display: `coverLetterToHtml` now checks both `profile.name` and `profile.fullName`
+- Language dot rendering from plain text CV sections via regex parser
+- Cover letter sign-off no longer duplicates candidate name
+
+---
+
+## [Unreleased - prior]
+
+### Added
+- **GoWork scraper** (`scrapers/gowork-jobs.js`) — 8th portal, uses DuckDuckGo site-search + Firecrawl
+- **Job shape validator** — rejects malformed jobs before dedup
+- **Dedup telemetry** — per-run stats in console and `data/runs.json`
+- **Skill enrichment** — opt-in detail-page fetching via Firecrawl for thin-skill sources
+- **Per-page error isolation** — scrapers catch per-page failures without aborting
+- **Atomic JSON writes** (`lib/atomic-write.js`) — write-to-tmp-then-rename
+- **Puppeteer shared helpers** (`lib/browser.js`)
+- **CV template module** (`lib/cv-templates.js`)
+- **Empty-state filter breadcrumb** — active filter chips with "Clear all"
+- **Filter persistence** — saved to localStorage
+- **Analytics module** (`js/analytics.js`)
+- **Login/Capture session UI** — per-portal login flow with countdown timer
+- **Test (Verify) button** — portal session validity check
+
+### Changed
+- Verify endpoint uses temporary headless browser
+- Single `getFiltered()` call per render pass
+- Server binds to `127.0.0.1` only
+- All scrapers populate `expiresAt`
+- Dedup backfills `expiresAt` from incoming jobs
+
+### Removed
+- `app.js` — deleted 4,055-line dead monolith
+
+### Fixed
+- Indeed parser (`coerceText` + per-job try/catch)
+- Indeed `expiresAt` synthesized from `pubDate`
+- Atomic write `.tmp` cleanup
+- Timer memory leaks in credential verify/login
+- Null safety in countdown timer
+- justjoin.it/rocketjobs `expiresAt` field name
+- nofluffjobs expiry synthesis
+- Rate-limits test race condition
 
 ---
 
 ## [0.9.0] - 2026-04-11
 
 ### Added
-- **Auto-apply pipeline** — queue management, CV generation (Anthropic), PDF rendering (Puppeteer), cover letter, login (cookies), form fill, submit; with `dryRun` and `testMode` flags
+- **Auto-apply pipeline** — queue management, CV generation, PDF rendering, cover letter, login, form fill, submit; `dryRun` and `testMode` flags
 - **CV send button** — one-click apply from job detail modal
-- **Feature-tester agent** — automated verification via Puppeteer browser tests and HTTP checks
-- **Credential UI** — Auto Apply Settings modal with per-portal email/password fields, encrypted storage (AES-256-GCM)
-- **Cookie-based authentication** — manual login via visible browser, cookie capture, 72h session expiry, persistent browser profiles
+- **Feature-tester agent** — Puppeteer browser tests and HTTP checks
+- **Credential UI** — Auto Apply Settings modal with per-portal fields, AES-256-GCM encryption
+- **Cookie-based authentication** — manual login, cookie capture, 72h session expiry, persistent browser profiles
 
 ## [0.8.0] - 2026-04-09
 
 ### Added
-- **Multi-agent CV generation** (`agents/cv-team.js`) — generator, critic, editor loop with configurable iterations
-- **Rule-based CV validator** (`agents/validator.js`) — forbidden phrases, word counts, solo-developer signals, collaboration inflation
-- **CV batch testing** (`scripts/cv-batch-test.js`) — automated quality scoring with per-category thresholds and baseline tracking
+- **Multi-agent CV generation** (`agents/cv-team.js`) — generator, critic, editor loop
+- **Rule-based CV validator** (`agents/validator.js`) — forbidden phrases, word counts, solo-dev signals
+- **CV batch testing** (`scripts/cv-batch-test.js`) — automated quality scoring with baselines
 
 ### Fixed
-- Batch count capped at 20 with inter-job delays for rate limiting
+- Batch count capped at 20 with inter-job delays
 - Persistent violations block in CV generation prompt
 - Collaboration inflation rule for solo-dev checks
 
@@ -68,7 +150,7 @@ All notable changes to AI Job Hunter are documented here.
 
 ### Fixed
 - LinkedIn external apply detection
-- Pracuj.pl Cloudflare bypass for login flow
+- Pracuj.pl Cloudflare bypass
 - Credential-less portal support (bulldogjob)
 
 ## [0.6.0] - 2026-04-04
@@ -76,25 +158,22 @@ All notable changes to AI Job Hunter are documented here.
 ### Added
 - Skill proficiency levels in job matching
 - Auto-apply pipeline foundation
-- Agent team system (`.claude/agents/`) with file ownership and coordination rules
-
-### Fixed
-- Multiple scraper fixes across portals
+- Agent team system (`.claude/agents/`)
 
 ## [0.5.0] - 2026-04-03
 
 ### Added
-- Comprehensive README with features, setup, and API reference
-- Profile-based filters, kanban board view
+- README with features, setup, API reference
+- Profile filters, kanban board view
 - Skill gap analysis, job trends, alerts
 - Mobile responsive layout
 
 ## [0.4.0] - 2026-04-03
 
 ### Added
-- Semantic job classification (AI/ML relevance scoring)
-- UI overhaul with dark/light theme
-- User search keywords configuration
+- Semantic job classification
+- Dark/light theme UI overhaul
+- User search keywords
 
 ## [0.3.0] - 2026-03-31
 
