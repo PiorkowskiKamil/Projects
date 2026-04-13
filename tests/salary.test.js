@@ -8,6 +8,9 @@ import {
 } from '../scrape.js';
 
 import { parseSalary } from '../scrapers/pracuj.js';
+import { parseSalaryText } from '../scrapers/linkedin.js';
+import { parseSalaryFromJob } from '../scrapers/indeed.js';
+import { parseSalaryMoney } from '../scrapers/bulldogjob.js';
 
 // ── parseSalary (pracuj.pl) ──────────────────────────────────
 
@@ -70,6 +73,69 @@ describe('parseSalary', () => {
 
   test('handles "tys." with whole numbers', () => {
     const result = parseSalary('15 - 25 tys. PLN');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  // ── Edge cases ──
+
+  test('handles day rates — no day-rate detection, treated as regular values', () => {
+    // Parser has no /day or /dzień detection, so these are parsed as plain numbers
+    // 500-800 are in the normal monthly range (>= 500), so no hourly conversion
+    const result = parseSalary('500-800 PLN/dzień');
+    expect(result.min).toBe(500);
+    expect(result.max).toBe(800);
+  });
+
+  test('handles "od" (from) prefix — min only', () => {
+    const result = parseSalary('od 15 000 PLN');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBeNull();
+  });
+
+  test('handles "do" (up to) prefix — max only', () => {
+    const result = parseSalary('do 20 000 PLN');
+    expect(result.min).toBeNull();
+    expect(result.max).toBe(20000);
+  });
+
+  test('handles single value with "tys."', () => {
+    const result = parseSalary('12,5 tys. PLN');
+    expect(result.min).toBe(12500);
+    expect(result.max).toBe(12500);
+  });
+
+  test('handles yearly rate with /rok', () => {
+    const result = parseSalary('120 000 PLN/rok');
+    expect(result.min).toBe(10000);
+    expect(result.max).toBe(10000);
+  });
+
+  test('handles weird spacing around separator', () => {
+    const result = parseSalary('15000  –  25000');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('handles dots as thousands separators', () => {
+    // "15.000 - 25.000 PLN" → whitespace stripped, letters stripped, dots stripped → "15000-25000"
+    const result = parseSalary('15.000 - 25.000 PLN');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('brutto/netto suffix does not affect parsing', () => {
+    const brutto = parseSalary('15000-25000 PLN brutto');
+    expect(brutto.min).toBe(15000);
+    expect(brutto.max).toBe(25000);
+
+    const netto = parseSalary('15000-25000 PLN netto');
+    expect(netto.min).toBe(15000);
+    expect(netto.max).toBe(25000);
+  });
+
+  test('handles "zł" currency symbol instead of PLN', () => {
+    const result = parseSalary('15000-25000 zł');
     expect(result.min).toBe(15000);
     expect(result.max).toBe(25000);
   });
@@ -197,5 +263,159 @@ describe('addEstimatedSalary', () => {
     addEstimatedSalary(job, {});
     expect(job.salaryEstMin).toBe(SALARY_ESTIMATES.mid.min);
     expect(job.salaryEstMax).toBe(SALARY_ESTIMATES.mid.max);
+  });
+});
+
+// ── parseSalaryText (linkedin) ──────────────────────────────
+
+describe('parseSalaryText (LinkedIn)', () => {
+  test('parses PLN monthly range with spaces', () => {
+    const result = parseSalaryText('15 000 – 25 000 PLN/miesiąc');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('converts annual USD salary to monthly', () => {
+    const result = parseSalaryText('$80,000 - $120,000/yr');
+    expect(result.min).toBe(Math.round(80000 / 12));
+    expect(result.max).toBe(Math.round(120000 / 12));
+  });
+
+  test('converts hourly PLN rates to monthly (* 168)', () => {
+    const result = parseSalaryText('80-120 PLN/h');
+    expect(result.min).toBe(Math.round(80 * 168));
+    expect(result.max).toBe(Math.round(120 * 168));
+  });
+
+  test('handles "do" (up to) — max only', () => {
+    const result = parseSalaryText('do 20 000 PLN');
+    expect(result.min).toBeNull();
+    expect(result.max).toBe(20000);
+  });
+
+  test('returns null for null/undefined/empty input', () => {
+    expect(parseSalaryText(null)).toEqual({ min: null, max: null });
+    expect(parseSalaryText(undefined)).toEqual({ min: null, max: null });
+    expect(parseSalaryText('')).toEqual({ min: null, max: null });
+  });
+
+  test('handles "tys." (Polish thousands abbreviation)', () => {
+    const result = parseSalaryText('8 tys. – 12 tys. PLN');
+    expect(result.min).toBe(8000);
+    expect(result.max).toBe(12000);
+  });
+});
+
+// ── parseSalaryFromJob (indeed.js) ───────────────────────────
+
+describe('parseSalaryFromJob', () => {
+  test('passes through structured extractedSalary with monthly type', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 15000, max: 25000, type: 'monthly' },
+    });
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('converts annual extractedSalary to monthly (/ 12)', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 180000, max: 300000, type: 'yearly' },
+    });
+    expect(result.min).toBe(Math.round(180000 / 12));
+    expect(result.max).toBe(Math.round(300000 / 12));
+  });
+
+  test('converts hourly extractedSalary to monthly (* 168)', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 100, max: 150, type: 'hourly' },
+    });
+    expect(result.min).toBe(Math.round(100 * 168));
+    expect(result.max).toBe(Math.round(150 * 168));
+  });
+
+  test('detects disguised annual — monthly type but values > 100k', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 180000, max: 300000, type: 'monthly' },
+    });
+    expect(result.min).toBe(Math.round(180000 / 12));
+    expect(result.max).toBe(Math.round(300000 / 12));
+  });
+
+  test('falls back to salarySnippet text string', () => {
+    const result = parseSalaryFromJob({
+      salarySnippet: '15 000–25 000 PLN',
+    });
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('extracts .text from salarySnippet object', () => {
+    const result = parseSalaryFromJob({
+      salarySnippet: { currency: 'PLN', text: '15000-25000' },
+    });
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('returns nulls when no salary data present', () => {
+    expect(parseSalaryFromJob({})).toEqual({ min: null, max: null });
+  });
+
+  test('returns nulls for empty extractedSalary', () => {
+    expect(parseSalaryFromJob({ extractedSalary: {} })).toEqual({ min: null, max: null });
+  });
+
+  test('handles extractedSalary with only min', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 15000, max: null, type: 'monthly' },
+    });
+    expect(result.min).toBe(15000);
+    expect(result.max).toBeNull();
+  });
+
+  test('handles extractedSalary with only max', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: null, max: 25000, type: 'monthly' },
+    });
+    expect(result.min).toBeNull();
+    expect(result.max).toBe(25000);
+  });
+});
+
+// ── parseSalaryMoney (bulldogjob.js) ─────────────────────────
+
+describe('parseSalaryMoney', () => {
+  test('parses range with spaces "28 000 - 32 000"', () => {
+    const result = parseSalaryMoney('28 000 - 32 000');
+    expect(result.min).toBe(28000);
+    expect(result.max).toBe(32000);
+  });
+
+  test('parses compact range "15000-20000"', () => {
+    const result = parseSalaryMoney('15000-20000');
+    expect(result.min).toBe(15000);
+    expect(result.max).toBe(20000);
+  });
+
+  test('parses single value "25000"', () => {
+    const result = parseSalaryMoney('25000');
+    expect(result.min).toBe(25000);
+    expect(result.max).toBe(25000);
+  });
+
+  test('returns nulls for null input', () => {
+    expect(parseSalaryMoney(null)).toEqual({ min: null, max: null });
+  });
+
+  test('returns nulls for undefined input', () => {
+    expect(parseSalaryMoney(undefined)).toEqual({ min: null, max: null });
+  });
+
+  test('returns nulls for empty string', () => {
+    expect(parseSalaryMoney('')).toEqual({ min: null, max: null });
+  });
+
+  test('returns nulls for non-numeric string "abc"', () => {
+    expect(parseSalaryMoney('abc')).toEqual({ min: null, max: null });
   });
 });

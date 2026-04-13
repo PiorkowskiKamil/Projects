@@ -23,15 +23,15 @@ function parseSalaryMoney(money) {
 }
 
 /**
- * Extract the embedded __NEXT_DATA__ JSON from a Bulldogjob listing page.
+ * Extract the raw __NEXT_DATA__ pageProps from a Bulldogjob page.
  */
-function extractNextData(html) {
+function extractPageProps(html) {
   const marker = '__NEXT_DATA__';
   const markerIdx = html.indexOf(marker);
-  if (markerIdx === -1) return [];
+  if (markerIdx === -1) return null;
 
   const start = html.indexOf('{', markerIdx);
-  if (start === -1) return [];
+  if (start === -1) return null;
 
   let depth = 0;
   let end = -1;
@@ -42,13 +42,81 @@ function extractNextData(html) {
       if (depth === 0) { end = i; break; }
     }
   }
-  if (end === -1) return [];
+  if (end === -1) return null;
 
   try {
     const data = JSON.parse(html.slice(start, end + 1));
-    return data?.props?.pageProps?.jobs || [];
+    return data?.props?.pageProps || null;
   } catch {
-    return [];
+    return null;
+  }
+}
+
+/**
+ * Extract jobs array from a listing page's __NEXT_DATA__.
+ */
+function extractNextData(html) {
+  const pageProps = extractPageProps(html);
+  return pageProps?.jobs || [];
+}
+
+/**
+ * Fetch a single job's detail page and extract description + extra skills.
+ * Returns { description, extraSkills } or null on failure.
+ */
+async function fetchJobDetail(jobUrl) {
+  try {
+    const html = await fetchPage(jobUrl, { waitFor: 2000, timeout: 20000 });
+    if (!html) return null;
+
+    const pageProps = extractPageProps(html);
+    if (!pageProps) return null;
+
+    // Detail page may store the offer under various keys
+    const offer = pageProps.offer || pageProps.job || pageProps;
+
+    // Build description from available fields
+    const parts = [];
+    for (const key of ['description', 'body', 'content', 'responsibilities', 'requirements', 'aboutProject']) {
+      const val = offer[key];
+      if (typeof val === 'string' && val.trim()) {
+        // Strip HTML tags if present
+        parts.push(val.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+      }
+    }
+    // Also check nested sections array (common in Bulldogjob detail pages)
+    if (Array.isArray(offer.sections)) {
+      for (const section of offer.sections) {
+        const text = section.body || section.content || section.description || '';
+        if (typeof text === 'string' && text.trim()) {
+          parts.push(text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+        }
+      }
+    }
+
+    const description = parts.join(' ').slice(0, 1000) || null;
+
+    // Collect extra skill names from detail page
+    const extraSkillNames = [];
+    // Technology tags (may have more than listing)
+    for (const t of (offer.technologyTags || [])) {
+      if (typeof t === 'string') extraSkillNames.push(t);
+    }
+    // Requirements / must-haves
+    for (const key of ['mustHave', 'requirements', 'niceToHave']) {
+      const arr = offer[key];
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          const name = typeof item === 'string' ? item : (item?.name || item?.value || '');
+          if (name) extraSkillNames.push(name);
+        }
+      }
+    }
+
+    return { description, extraSkillNames };
+  } catch (err) {
+    console.log(`[bulldogjob] Detail fetch failed for ${jobUrl}: ${err.message}`);
+    return null;
   }
 }
 
@@ -177,6 +245,40 @@ export async function scrape(config = {}) {
     }
   }
 
+  // Enrich jobs that have no real description by fetching detail pages
+  const thinJobs = results.filter(j => j.description === j.title);
+  const toEnrich = thinJobs.slice(0, 50);
+  if (toEnrich.length > 0) {
+    console.log(`[bulldogjob] Enriching ${toEnrich.length} jobs from detail pages...`);
+    let enriched = 0;
+    for (const job of toEnrich) {
+      const detail = await fetchJobDetail(job.url);
+      if (detail) {
+        if (detail.description) {
+          job.description = detail.description;
+          enriched++;
+        }
+        // Merge extra skills
+        if (detail.extraSkillNames.length > 0) {
+          const fullText = `${job.title} ${detail.description || ''} ${detail.extraSkillNames.join(' ')}`;
+          const detailSkills = extractSkills(fullText);
+          const existingNames = new Set(job.skills.map(s => s.name.toLowerCase()));
+          for (const ds of detailSkills) {
+            if (!existingNames.has(ds.name.toLowerCase())) {
+              job.skills.push(ds);
+              existingNames.add(ds.name.toLowerCase());
+            }
+          }
+        }
+      }
+      // Polite delay between requests
+      await new Promise(r => setTimeout(r, 500 + Math.random() * 500));
+    }
+    console.log(`[bulldogjob] Enriched ${enriched}/${toEnrich.length} jobs with descriptions`);
+  }
+
   console.log(`[bulldogjob] Found ${results.length} AI jobs`);
   return results;
 }
+
+export { parseSalaryMoney };

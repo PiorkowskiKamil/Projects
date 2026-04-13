@@ -230,3 +230,5 @@ export async function scrape(config = {}) {
   console.log(`[indeed] Found ${unique.length} AI jobs`);
   return unique;
 }
+
+export { parseSalaryFromJob };

@@ -11,7 +11,7 @@ import { extractSkills } from './extract-skills.js';
  *   "$80,000 - $120,000/yr"  (annual — converted to monthly)
  * Returns { min: null, max: null } if nothing parseable is found.
  */
-function parseSalaryText(text) {
+export function parseSalaryText(text) {
   if (!text) return { min: null, max: null };
 
   const hasTys = /tys\.?/i.test(text);
@@ -147,14 +147,18 @@ export async function scrape(config = {}) {
           // Extract any extra text from the card (subtitle, metadata)
           const cardText = $el.text().replace(/\s+/g, ' ').trim();
 
-          // Salary: LinkedIn card sometimes surfaces salary in a dedicated element.
-          // Multiple selector variants cover A/B changes LinkedIn has made over time.
+          // Salary: LinkedIn's public guest API cards do NOT expose salary data
+          // (confirmed 2026-04-13 — zero salary/compensation/pay elements in HTML).
+          // Keep selectors in case LinkedIn re-adds salary to guest cards in the future.
           const salaryRaw = (
             $el.find('.job-search-card__salary-info').text().trim() ||
             $el.find('.job-card-container__salary-info').text().trim() ||
             $el.find('[class*="salary"]').first().text().trim() ||
             ''
           );
+
+          // Extract badge metadata (e.g. "Actively Hiring", "Be an early applicant")
+          const benefitText = $el.find('.job-posting-benefits__text').text().trim();
           const salary = parseSalaryText(salaryRaw);
 
           // LinkedIn's public job search API exposes no portal-published expiry
@@ -177,6 +181,7 @@ export async function scrape(config = {}) {
             salaryMax: salary.max,
             skills: extractSkills(`${title} ${cardText}`),
             description: cardText.length > title.length ? cardText.slice(0, 500) : title,
+            ...(benefitText && { badge: benefitText }),
             url: link.split('?')[0] || 'https://linkedin.com/jobs',
             source: 'linkedin',
             postedDate,
