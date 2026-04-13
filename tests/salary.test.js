@@ -79,12 +79,16 @@ describe('parseSalary', () => {
 
   // ── Edge cases ──
 
-  test('handles day rates — no day-rate detection, treated as regular values', () => {
-    // Parser has no /day or /dzień detection, so these are parsed as plain numbers
-    // 500-800 are in the normal monthly range (>= 500), so no hourly conversion
+  test('converts day rates to monthly (* 21 working days)', () => {
     const result = parseSalary('500-800 PLN/dzień');
-    expect(result.min).toBe(500);
-    expect(result.max).toBe(800);
+    expect(result.min).toBe(Math.round(500 * 21));
+    expect(result.max).toBe(Math.round(800 * 21));
+  });
+
+  test('converts day rates with /day suffix', () => {
+    const result = parseSalary('600-900 PLN/day');
+    expect(result.min).toBe(Math.round(600 * 21));
+    expect(result.max).toBe(Math.round(900 * 21));
   });
 
   test('handles "od" (from) prefix — min only', () => {
@@ -304,6 +308,12 @@ describe('parseSalaryText (LinkedIn)', () => {
     expect(result.min).toBe(8000);
     expect(result.max).toBe(12000);
   });
+
+  test('converts day rates to monthly (* 21)', () => {
+    const result = parseSalaryText('500-800 PLN/dzień');
+    expect(result.min).toBe(Math.round(500 * 21));
+    expect(result.max).toBe(Math.round(800 * 21));
+  });
 });
 
 // ── parseSalaryFromJob (indeed.js) ───────────────────────────
@@ -379,6 +389,22 @@ describe('parseSalaryFromJob', () => {
     });
     expect(result.min).toBeNull();
     expect(result.max).toBe(25000);
+  });
+
+  test('converts daily extractedSalary to monthly (* 21)', () => {
+    const result = parseSalaryFromJob({
+      extractedSalary: { min: 500, max: 800, type: 'daily' },
+    });
+    expect(result.min).toBe(Math.round(500 * 21));
+    expect(result.max).toBe(Math.round(800 * 21));
+  });
+
+  test('converts day rate from snippet text', () => {
+    const result = parseSalaryFromJob({
+      salarySnippet: '500-800 PLN/dzień',
+    });
+    expect(result.min).toBe(Math.round(500 * 21));
+    expect(result.max).toBe(Math.round(800 * 21));
   });
 });
 

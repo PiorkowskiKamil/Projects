@@ -26,10 +26,16 @@ function parseSalaryFromJob(job) {
     } else if (type === 'hourly') {
       if (min != null) min = Math.round(min * 168);
       if (max != null) max = Math.round(max * 168);
+    } else if (type === 'daily') {
+      if (min != null) min = Math.round(min * 21);
+      if (max != null) max = Math.round(max * 21);
     }
-    // Catch annual disguised as large monthly values (> 100k)
-    if (min != null && min > 100000) min = Math.round(min / 12);
-    if (max != null && max > 100000) max = Math.round(max / 12);
+    // Catch annual disguised as monthly — only when type wasn't already yearly/annual
+    // (those were already converted above). Threshold 100k PLN/month is unrealistic.
+    if (type !== 'yearly' && type !== 'annual') {
+      if (min != null && min > 100000) min = Math.round(min / 12);
+      if (max != null && max > 100000) max = Math.round(max / 12);
+    }
 
     if (min != null || max != null) return { min, max };
   }
@@ -47,6 +53,7 @@ function parseSalaryFromJob(job) {
 
   const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(rawText);
   const isHourly = /\/(h|hr|hour|godz)/i.test(rawText);
+  const isDaily = /\/(d|day|dzie[ńn]|dnia)/i.test(rawText);
   const hasTys = /tys\.?/i.test(rawText);
 
   const cleaned = rawText
@@ -69,6 +76,7 @@ function parseSalaryFromJob(job) {
     if (hasTys) { min *= 1000; max *= 1000; }
     min = Math.round(min); max = Math.round(max);
     if (isHourly || (min < 500 && max < 500)) { min = Math.round(min * 168); max = Math.round(max * 168); }
+    if (isDaily) { min = Math.round(min * 21); max = Math.round(max * 21); }
     if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
     return { min, max };
   }
@@ -79,6 +87,7 @@ function parseSalaryFromJob(job) {
     if (hasTys) val *= 1000;
     val = Math.round(val);
     if (isHourly || val < 500) val = Math.round(val * 168);
+    if (isDaily) val = Math.round(val * 21);
     if (isAnnual) val = Math.round(val / 12);
     const isDo = /\bdo\b/i.test(rawText);
     const isOd = /\bod\b/i.test(rawText);

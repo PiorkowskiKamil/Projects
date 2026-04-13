@@ -16,6 +16,7 @@ export function parseSalaryText(text) {
 
   const hasTys = /tys\.?/i.test(text);
   const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(text);
+  const isDaily = /\/(d|day|dzie[ńn]|dnia)/i.test(text);
 
   // Strip currency symbols, whitespace, unit words (PLN, mies., tys., etc.) and stray dots
   const cleaned = text
@@ -40,6 +41,7 @@ export function parseSalaryText(text) {
     min = Math.round(min);
     max = Math.round(max);
     if (min < 500 && max < 500) { min = Math.round(min * 168); max = Math.round(max * 168); }
+    if (isDaily) { min = Math.round(min * 21); max = Math.round(max * 21); }
     if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
     return { min, max };
   }
@@ -57,6 +59,7 @@ export function parseSalaryText(text) {
     if (hasTys) val *= 1000;
     val = Math.round(val);
     if (val < 500) val = Math.round(val * 168);
+    if (isDaily) val = Math.round(val * 21);
     if (isAnnual) val = Math.round(val / 12);
 
     const isDo = /\bdo\b/i.test(text);    // "do" = "up to" → it's the max

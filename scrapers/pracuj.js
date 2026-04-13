@@ -27,6 +27,7 @@ function parseSalary(salaryText) {
   const hasTys = /tys\.?/i.test(salaryText);
   const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(salaryText);
   const isHourly = /\/(h|hr|hour|godz)/i.test(salaryText);
+  const isDaily = /\/(d|day|dzie[ńn]|dnia)/i.test(salaryText);
 
   // Strip whitespace first, then remove unit words (tys., PLN, zł, etc.) and stray dots
   // but keep digits, commas (decimal/thousands sep), and range separators (–-~)
@@ -63,6 +64,7 @@ function parseSalary(salaryText) {
       min = Math.round(min * 168);
       max = Math.round(max * 168);
     }
+    if (isDaily) { min = Math.round(min * 21); max = Math.round(max * 21); }
     if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
     return { min, max };
   }
@@ -74,6 +76,7 @@ function parseSalary(salaryText) {
     if (hasTys) val *= 1000;
     val = Math.round(val);
     if (isHourly || val < 500) val = Math.round(val * 168);
+    if (isDaily) val = Math.round(val * 21);
     if (isAnnual) val = Math.round(val / 12);
 
     const isDo = /\bdo\b/i.test(salaryText);
