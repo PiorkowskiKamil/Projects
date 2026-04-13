@@ -25,6 +25,7 @@ function enableAlerts() {
 function disableAlerts() {
   alertsEnabled = false;
   localStorage.setItem('alertsEnabled', 'false');
+  if (_alertPollInterval) { clearInterval(_alertPollInterval); _alertPollInterval = null; }
   updateAlertButton();
 }
 
@@ -33,9 +34,12 @@ function updateAlertButton() {
   if (btn) btn.classList.toggle('active', alertsEnabled);
 }
 
+let _alertPollInterval = null;
+
 function startAlertPolling() {
   if (!alertsEnabled) return;
-  setInterval(async () => {
+  if (_alertPollInterval) clearInterval(_alertPollInterval);
+  _alertPollInterval = setInterval(async () => {
     try {
       const res = await fetch('/api/status');
       const status = await res.json();
@@ -71,6 +75,8 @@ function showToast(msg, severity = 'info') {
   if (existing) existing.remove();
   const toast = document.createElement('div');
   toast.className = `toast-msg toast-${severity}`;
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
   toast.textContent = msg;
   document.body.appendChild(toast);
   const timeout = severity === 'error' ? 6000 : 4000;

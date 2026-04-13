@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { ApplyError, cleanupOldScreenshots } from './base.js';
 import { atomicWriteJsonSync } from '../lib/atomic-write.js';
+import { lockedWriteJson } from '../lib/file-lock.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, '..', 'data');
@@ -32,6 +33,17 @@ export function loadQueue() {
 export function saveQueue(data) {
   mkdirSync(DATA_DIR, { recursive: true });
   atomicWriteJsonSync(QUEUE_PATH, data);
+}
+
+/**
+ * Locked read-modify-write for the queue file.
+ * transformFn receives current queue data and must return updated data.
+ */
+export async function withQueueLock(transformFn) {
+  return lockedWriteJson(QUEUE_PATH, (current) => {
+    const data = current || { queue: [], dailyCount: {}, settings: { ...DEFAULT_SETTINGS } };
+    return transformFn(data);
+  });
 }
 
 // ── Apply log (append-only history) ───────────────────────────
@@ -152,6 +164,33 @@ export function rejectItem(jobId) {
   return removeFromQueue(jobId);
 }
 
+// ── Locked async variants for use in processing loop ─────────
+
+export async function updateQueueItemLocked(jobId, updates) {
+  let updated = null;
+  await withQueueLock(data => {
+    const item = data.queue.find(q => q.jobId === jobId);
+    if (item) {
+      Object.assign(item, updates);
+      updated = { ...item };
+    }
+    return data;
+  });
+  return updated;
+}
+
+export async function incrementDailyCountLocked() {
+  await withQueueLock(data => {
+    const key = todayKey();
+    data.dailyCount[key] = (data.dailyCount[key] || 0) + 1;
+    const keys = Object.keys(data.dailyCount).sort().reverse();
+    if (keys.length > 7) {
+      for (const k of keys.slice(7)) delete data.dailyCount[k];
+    }
+    return data;
+  });
+}
+
 // ── Applier registry ──────────────────────────────────────────
 
 const applierModules = {};
@@ -199,14 +238,15 @@ function checkPortalHourlyLimit(portal, maxPerHour = 3) {
 // ── Circuit breaker ───────────────────────────────────────────
 // State per portal:
 //   consecutiveFailures  — resets to 0 on any success
+//   consecutiveTrips     — number of times circuit has tripped; resets on success
 //   blockedUntil         — epoch ms; if in the future, skip the portal
 //
-// Thresholds:
-//   3 consecutive failures → 5-minute delay before next attempt
-//   5+ consecutive failures → skip portal for 30 minutes
+// Backoff: baseMs * 2^consecutiveTrips, capped at 1 hour
+// Circuit trips after 3 consecutive failures
 
-const CIRCUIT_DELAY_3  = 5  * 60 * 1000;  // 5 min
-const CIRCUIT_SKIP_5   = 30 * 60 * 1000;  // 30 min
+const CIRCUIT_THRESHOLD = 3;
+const CIRCUIT_BASE_MS = 5 * 60 * 1000;   // 5 min base
+const CIRCUIT_MAX_MS  = 60 * 60 * 1000;  // 1 hour cap
 
 function loadRateLimits() {
   try { return JSON.parse(readFileSync(getRateLimitsPath(), 'utf-8')); }
@@ -222,7 +262,11 @@ function saveRateLimits(state) {
 
 function getPortalCircuit(state, portal) {
   if (!state[portal]) {
-    state[portal] = { consecutiveFailures: 0, blockedUntil: 0 };
+    state[portal] = { consecutiveFailures: 0, consecutiveTrips: 0, blockedUntil: 0 };
+  }
+  // Migrate old state missing consecutiveTrips
+  if (state[portal].consecutiveTrips === undefined) {
+    state[portal].consecutiveTrips = 0;
   }
   return state[portal];
 }
@@ -241,11 +285,12 @@ export function checkCircuitBreaker(portal) {
   return { allowed: true };
 }
 
-/** Record a successful application — resets the consecutive failure counter. */
+/** Record a successful application — resets failure and trip counters. */
 export function recordCircuitSuccess(portal) {
   const state = loadRateLimits();
   const circuit = getPortalCircuit(state, portal);
   circuit.consecutiveFailures = 0;
+  circuit.consecutiveTrips = 0;
   circuit.blockedUntil = 0;
   saveRateLimits(state);
 }
@@ -260,12 +305,11 @@ export function recordCircuitFailure(portal) {
   circuit.consecutiveFailures += 1;
   const now = Date.now();
 
-  if (circuit.consecutiveFailures >= 5) {
-    circuit.blockedUntil = now + CIRCUIT_SKIP_5;
-    console.warn(`[circuit-breaker] ${portal}: ${circuit.consecutiveFailures} consecutive failures — skipping for 30 min`);
-  } else if (circuit.consecutiveFailures >= 3) {
-    circuit.blockedUntil = now + CIRCUIT_DELAY_3;
-    console.warn(`[circuit-breaker] ${portal}: ${circuit.consecutiveFailures} consecutive failures — delaying 5 min`);
+  if (circuit.consecutiveFailures >= CIRCUIT_THRESHOLD) {
+    circuit.consecutiveTrips += 1;
+    const backoff = Math.min(CIRCUIT_BASE_MS * Math.pow(2, circuit.consecutiveTrips - 1), CIRCUIT_MAX_MS);
+    circuit.blockedUntil = now + backoff;
+    console.warn(`[circuit-breaker] ${portal}: ${circuit.consecutiveFailures} failures, trip #${circuit.consecutiveTrips} — blocked for ${Math.ceil(backoff / 60000)} min`);
   }
 
   saveRateLimits(state);
@@ -278,15 +322,16 @@ export function getRateLimitStats() {
 
 // ── Main processing loop ──────────────────────────────────────
 
-let processing = false;
+let processingLock = null;
 
 export async function processApprovedJobs(getCredentials, getBrowser, options = {}) {
-  if (processing) {
+  if (processingLock) {
     return { status: 'already_processing' };
   }
 
   const { dryRun = false, testMode = false } = options;
-  processing = true;
+  let releaseLock;
+  processingLock = new Promise(resolve => { releaseLock = resolve; });
   const results = [];
 
   // Clean up old error screenshots on startup
@@ -359,7 +404,7 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           results.push({ jobId: item.jobId, status: 'dry_run_fail', error: errMsg, checks: { applierFound: false } });
           continue;
         }
-        updateQueueItem(item.jobId, { state: 'failed', error: errMsg });
+        await updateQueueItemLocked(item.jobId, { state: 'failed', error: errMsg });
         emitSSE({ type: 'failed', jobId: item.jobId, portal: item.portal, error: errMsg });
         results.push({ jobId: item.jobId, status: 'failed', error: errMsg });
         appendToLog({
@@ -384,10 +429,19 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         continue;
       }
 
+      // Guard: skip items with no URL — nothing to navigate to
+      if (!item.jobUrl) {
+        const errMsg = `No URL for job ${item.jobId} — cannot apply`;
+        await updateQueueItemLocked(item.jobId, { state: 'failed', error: errMsg });
+        emitSSE({ type: 'failed', jobId: item.jobId, portal: item.portal, error: errMsg });
+        results.push({ jobId: item.jobId, status: 'failed', error: errMsg });
+        continue;
+      }
+
       // Apply!
       if (testMode) item.testMode = true;
       emitSSE({ type: 'applying', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle });
-      updateQueueItem(item.jobId, { state: 'applying' });
+      await updateQueueItemLocked(item.jobId, { state: 'applying' });
 
       const startTime = Date.now();
 
@@ -395,16 +449,14 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         const result = await applier.apply(item);
 
         const duration = Math.round((Date.now() - startTime) / 1000);
-        updateQueueItem(item.jobId, {
+        await updateQueueItemLocked(item.jobId, {
           state: 'success',
           appliedAt: new Date().toISOString(),
           result: result.confirmation || 'submitted'
         });
 
         // Increment daily count
-        const qData = loadQueue();
-        incrementDailyCount(qData);
-        saveQueue(qData);
+        await incrementDailyCountLocked();
 
         // Reset circuit breaker consecutive failure count
         recordCircuitSuccess(item.portal);
@@ -432,7 +484,8 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         const screenshot = isApplyError ? err.screenshot : null;
         const requiresHuman = isApplyError ? err.requiresHuman : false;
 
-        const freshItem = loadQueue().queue.find(q => q.jobId === item.jobId);
+        const freshData = loadQueue();
+        const freshItem = freshData.queue.find(q => q.jobId === item.jobId);
         const retryCount = (freshItem?.retryCount || 0) + 1;
 
         // Non-retryable error types should never be retried regardless of the retryable flag
@@ -445,7 +498,7 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           await new Promise(r => setTimeout(r, delay));
         }
 
-        updateQueueItem(item.jobId, {
+        await updateQueueItemLocked(item.jobId, {
           state: newState,
           error: err.message,
           retryCount
@@ -495,11 +548,12 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
 
     return { status: 'completed', results };
   } finally {
-    processing = false;
+    releaseLock();
+    processingLock = null;
     emitSSE({ type: dryRun ? 'dry_run_complete' : 'processing_complete', results });
   }
 }
 
 export function isProcessing() {
-  return processing;
+  return !!processingLock;
 }

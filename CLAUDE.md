@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish job portals, scores matches against user profile, and manages application pipeline.
 
 ## Architecture
-- **Backend**: Node.js + Express (`server.js`, ~3,300 lines), binds to `127.0.0.1` only
-- **Frontend**: Vanilla JS modularized into `js/` (13 files, ~4,000 lines total), no frameworks
+- **Backend**: Node.js + Express (`server.js`, ~2,700 lines), binds to `127.0.0.1` only
+- **Frontend**: Vanilla JS modularized into `js/` (14 files, ~4,200 lines total), no frameworks
 - **Scraping**: Puppeteer + Cheerio + direct API calls (`scrapers/`)
 - **AI**: Anthropic Claude SDK — Haiku for classification, Sonnet for generation
 - **Storage**: File-based JSON in `data/`
@@ -18,7 +18,7 @@ AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish jo
 ```
 server.js              Express API, AI endpoints, credential vault
 scrape.js              Scrape orchestration, dedup, salary estimation
-js/                    Client-side modules (utils, state, scoring, profile, filters, rendering, modal, ai, actions, notifications, scrape, autoapply, init)
+js/                    Client-side modules (utils, state, scoring, profile, filters, rendering, modal, ai, actions, notifications, scrape, autoapply, analytics, init)
 index.html             UI structure
 styles.css             Dark/light theme, responsive layout
 scrapers/*.js          7 portal scrapers + classifier + keywords
@@ -35,13 +35,13 @@ node server.js          # Start server on localhost:3000
 npm run dev             # Start with --watch (auto-restart)
 npm run scrape          # Run scrape cycle once
 npm run backup          # Snapshot data/*.json to backups/<timestamp>/
-npm test                # Run full test suite (19 tests, runs serially — maxWorkers:1)
+npm test                # Run full test suite (22 suites, ~600 tests, maxWorkers:50%)
 npm test -- --testPathPattern=scoring   # Run a single test file by name
 npm run test:quality                    # Run CV batch quality gate (5 jobs, lang=en)
 npm run test:quality:update-baseline    # Run quality gate and save new baseline
 ```
 
-Tests run serially (`maxWorkers: 1`) because `orchestrator-circuit.test.js` reads/writes `data/rate-limits.json`. Do not set `--runInBand` separately; it is already enforced.
+Tests run with `maxWorkers: '50%'`. Circuit breaker tests use a temp file, so parallel execution is safe.
 
 ## CV Generation Pipeline
 

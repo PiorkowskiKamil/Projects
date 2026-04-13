@@ -58,8 +58,8 @@ async function openModal(id) {
     ${job.appliedAt ? `<div class="modal-tracking">
       <div class="tracking-title">Application Tracking</div>
       <div class="tracking-row"><span>Applied:</span> <span>${formatDate(job.appliedAt)}</span></div>
-      ${job.appliedVia ? `<div class="tracking-row"><span>Via:</span> <span>${esc(job.appliedVia)}</span></div>` : `<div class="tracking-row"><span>Via:</span> <select onchange="setAppliedVia('${job.id}', this.value)"><option value="">Select...</option><option value="LinkedIn" ${job.appliedVia === 'LinkedIn' ? 'selected' : ''}>LinkedIn</option><option value="Company site" ${job.appliedVia === 'Company site' ? 'selected' : ''}>Company site</option><option value="Email" ${job.appliedVia === 'Email' ? 'selected' : ''}>Email</option><option value="Recruiter" ${job.appliedVia === 'Recruiter' ? 'selected' : ''}>Recruiter</option></select></div>`}
-      <div class="tracking-row"><span>Follow up:</span> <input type="date" value="${job.followUpDate || ''}" onchange="setFollowUpDate('${job.id}', this.value)"></div>
+      ${job.appliedVia ? `<div class="tracking-row"><span>Via:</span> <span>${esc(job.appliedVia)}</span></div>` : `<div class="tracking-row"><span>Via:</span> <select data-action="set-applied-via" data-id="${esc(job.id)}"><option value="">Select...</option><option value="LinkedIn" ${job.appliedVia === 'LinkedIn' ? 'selected' : ''}>LinkedIn</option><option value="Company site" ${job.appliedVia === 'Company site' ? 'selected' : ''}>Company site</option><option value="Email" ${job.appliedVia === 'Email' ? 'selected' : ''}>Email</option><option value="Recruiter" ${job.appliedVia === 'Recruiter' ? 'selected' : ''}>Recruiter</option></select></div>`}
+      <div class="tracking-row"><span>Follow up:</span> <input type="date" value="${job.followUpDate || ''}" data-action="set-follow-up" data-id="${esc(job.id)}"></div>
       ${job.interviewAt ? `<div class="tracking-row"><span>Interview:</span> <span>${formatDate(job.interviewAt)}</span></div>` : ''}
       ${job.rejectedAt ? `<div class="tracking-row"><span>Rejected:</span> <span>${formatDate(job.rejectedAt)}</span></div>` : ''}
       ${!job.rejectedAt && job.appliedAt && daysSince(job.appliedAt) > 14 ? '<div class="tracking-stale">No response for ' + daysSince(job.appliedAt) + ' days — consider following up</div>' : ''}
@@ -68,13 +68,13 @@ async function openModal(id) {
     <div class="modal-notes">
       <label>Personal Notes</label>
       <textarea id="jobNotes" placeholder="Add your notes about this job..."
-        oninput="updateNotes('${job.id}', this.value)">${esc(job.notes || '')}</textarea>
+        data-action="update-notes" data-id="${esc(job.id)}">${esc(job.notes || '')}</textarea>
     </div>
 
     ${job.coverLetter ? `<div class="modal-cl-section">
       <div class="modal-cl-header">
         <span>Auto-generated Cover Letter</span>
-        <button class="btn-sm" onclick="navigator.clipboard.writeText(this.closest('.modal-cl-section').querySelector('.modal-cl-text').textContent)">Copy</button>
+        <button class="btn-sm" data-action="copy-cl-inline">Copy</button>
       </div>
       <div class="modal-cl-text">${esc(job.coverLetter)}</div>
     </div>` : ''}
@@ -82,25 +82,27 @@ async function openModal(id) {
     ${job.status === 'interview' ? `<div class="modal-prep-section">
       <div class="modal-prep-header">
         <span>Interview Prep</span>
-        ${!job.interviewPrep ? `<button class="btn-secondary" onclick="generateInterviewPrep('${job.id}')">Generate Prep Sheet</button>` : ''}
+        ${!job.interviewPrep ? `<button class="btn-secondary" data-action="gen-interview-prep" data-id="${esc(job.id)}">Generate Prep Sheet</button>` : ''}
       </div>
       <div id="modalPrepContent">${job.interviewPrep ? `<div class="prep-content">${esc(job.interviewPrep).replace(/\n/g, '<br>')}</div>` : ''}</div>
     </div>` : ''}
 
     <div class="modal-send-section">
-      <button class="btn-primary" id="send-cv-btn-${job.id}" onclick="sendCV('${job.id}')">Send CV + Cover Letter</button>
+      <button class="btn-primary" id="send-cv-btn-${job.id}" data-action="send-cv" data-id="${esc(job.id)}">Send CV + Cover Letter</button>
       <span class="send-cv-note">Generates a tailored CV and cover letter, then submits automatically.</span>
     </div>
 
     <div class="modal-company-actions">
-      <button class="btn-secondary" onclick="boostCompany('${esc(job.company)}'); closeModal();" title="Boost all jobs from this company">${isCompanyBoosted(job.company) ? 'Boosted &#9733;' : 'Boost company'}</button>
-      <button class="btn-secondary btn-danger" onclick="blockCompany('${esc(job.company)}'); closeModal();" title="Hide all jobs from this company">Block company</button>
+      <button class="btn-secondary" data-action="boost-company" data-company="${esc(job.company)}" title="Boost all jobs from this company">${isCompanyBoosted(job.company) ? 'Boosted &#9733;' : 'Boost company'}</button>
+      <button class="btn-secondary btn-danger" data-action="block-company" data-company="${esc(job.company)}" title="Hide all jobs from this company">Block company</button>
     </div>
 
     <a class="modal-link" href="${esc(job.url || '')}" target="_blank" rel="noopener">Open on ${esc(job.source || '')} &rarr;</a>
   `;
 
-  document.getElementById('jobModal').style.display = 'flex';
+  const modal = document.getElementById('jobModal');
+  modal.style.display = 'flex';
+  trapFocus(modal);
 
   if (needsFetch) {
     try {
@@ -139,6 +141,7 @@ async function openModal(id) {
 
 function closeModal() {
   document.getElementById('jobModal').style.display = 'none';
+  releaseFocus();
 }
 
 // ── Cover Letter modal ─────────────────────────────────────────
@@ -147,8 +150,8 @@ let currentCLJobId = null;
 
 function langToggleHTML() {
   return `<div class="lang-toggle">
-    <button class="lang-btn ${genLanguage === 'en' ? 'active' : ''}" data-lang="en" onclick="setGenLanguage('en')">EN</button>
-    <button class="lang-btn ${genLanguage === 'pl' ? 'active' : ''}" data-lang="pl" onclick="setGenLanguage('pl')">PL</button>
+    <button class="lang-btn ${genLanguage === 'en' ? 'active' : ''}" data-lang="en" data-action="set-gen-lang">EN</button>
+    <button class="lang-btn ${genLanguage === 'pl' ? 'active' : ''}" data-lang="pl" data-action="set-gen-lang">PL</button>
   </div>`;
 }
 
@@ -177,7 +180,7 @@ function openAICoverLetter(id) {
       </div>
       <p class="section-desc">Generate a tailored cover letter for this position. This uses the Claude API (~$0.006 per generation).</p>
       <div class="cover-letter-actions">
-        <button class="btn-primary" onclick="generateCoverLetter('${job.id}')">Generate Cover Letter</button>
+        <button class="btn-primary" data-action="gen-cover-letter" data-id="${esc(job.id)}">Generate Cover Letter</button>
       </div>
       ${getReusableCLs(job.id).length ? `
       <div class="cv-reuse-section" style="margin-top:12px">
@@ -185,7 +188,7 @@ function openAICoverLetter(id) {
         <p class="cv-option-desc">Adapt a previously generated CL — free, no API call.</p>
         <div class="cv-reuse-list">
           ${getReusableCLs(job.id).map(j => `
-            <div class="cv-reuse-item" onclick="reuseCL('${esc(j.id)}', '${esc(job.id)}')">
+            <div class="cv-reuse-item" data-action="reuse-cl" data-source-id="${esc(j.id)}" data-target-id="${esc(job.id)}">
               <div class="cv-reuse-title">${esc(j.title)} at ${esc(j.company)}</div>
               <div class="cv-reuse-meta">${(j.coverLetterLang || '?').toUpperCase()}</div>
             </div>
@@ -195,6 +198,7 @@ function openAICoverLetter(id) {
     `;
   }
   modal.style.display = 'flex';
+  trapFocus(modal);
 }
 
 function renderCLOutput(job) {
@@ -216,15 +220,16 @@ function renderCLOutput(job) {
       <pre>${esc(job.clTailoringNotes)}</pre>
     </details>` : ''}
     <div class="cover-letter-actions">
-      <button class="btn-primary" onclick="copyCoverLetter()">Copy to Clipboard</button>
-      <button class="btn-secondary" onclick="downloadCoverLetter('${esc(filename)}')">Download .txt</button>
-      <button class="btn-secondary" onclick="generateCoverLetter('${job.id}')">Regenerate (${genLanguage.toUpperCase()})</button>
+      <button class="btn-primary" data-action="copy-cover-letter">Copy to Clipboard</button>
+      <button class="btn-secondary" data-action="download-cover-letter" data-filename="${esc(filename)}">Download .txt</button>
+      <button class="btn-secondary" data-action="gen-cover-letter" data-id="${esc(job.id)}">Regenerate (${genLanguage.toUpperCase()})</button>
     </div>
   `;
 }
 
 function closeCoverLetterModal() {
   document.getElementById('coverLetterModal').style.display = 'none';
+  releaseFocus();
 }
 
 // ── AI CV modal ────────────────────────────────────────────────
@@ -330,10 +335,10 @@ function openAICV(id) {
       </div>
       ${ratingHTML}
       <div class="cover-letter-actions">
-        <button class="btn-primary" onclick="copyCV()">Copy to Clipboard</button>
-        <button class="btn-secondary" onclick="downloadCV('${esc(job.company)}')">Download .txt</button>
-        ${job.generatedCVPdf ? `<button class="btn-secondary" onclick="downloadCVPdf('${esc(job.id)}')">Download PDF</button>` : ''}
-        <button class="btn-secondary" onclick="showCVGenerator('${job.id}')">Regenerate</button>
+        <button class="btn-primary" data-action="copy-cv">Copy to Clipboard</button>
+        <button class="btn-secondary" data-action="download-cv" data-company="${esc(job.company)}">Download .txt</button>
+        ${job.generatedCVPdf ? `<button class="btn-secondary" data-action="download-cv-pdf" data-id="${esc(job.id)}">Download PDF</button>` : ''}
+        <button class="btn-secondary" data-action="show-cv-generator" data-id="${esc(job.id)}">Regenerate</button>
       </div>
     `;
   } else {
@@ -361,7 +366,7 @@ function showCVGenerator(id) {
         <h3 class="cv-option-title">CV Format</h3>
         <p class="cv-option-desc">How your experience is organized</p>
         <div class="cv-option-cards" id="formatCards">
-          <div class="cv-option-card selected" data-value="chronological" onclick="selectCVOption(this, 'format')">
+          <div class="cv-option-card selected" data-value="chronological" data-action="select-cv-option" data-group="format">
             <div class="cv-option-card-title">Chronological</div>
             <div class="cv-option-card-preview">
               <div class="preview-block">
@@ -378,7 +383,7 @@ function showCVGenerator(id) {
             </div>
             <div class="cv-option-card-desc">Jobs listed newest first. Best when you have a clear career progression.</div>
           </div>
-          <div class="cv-option-card" data-value="functional" onclick="selectCVOption(this, 'format')">
+          <div class="cv-option-card" data-value="functional" data-action="select-cv-option" data-group="format">
             <div class="cv-option-card-title">Functional</div>
             <div class="cv-option-card-preview">
               <div class="preview-block">
@@ -394,7 +399,7 @@ function showCVGenerator(id) {
             </div>
             <div class="cv-option-card-desc">Grouped by skills, not timeline. Best for career changers — highlights what you can do.</div>
           </div>
-          <div class="cv-option-card" data-value="hybrid" onclick="selectCVOption(this, 'format')">
+          <div class="cv-option-card" data-value="hybrid" data-action="select-cv-option" data-group="format">
             <div class="cv-option-card-title">Hybrid</div>
             <div class="cv-option-card-preview">
               <div class="preview-block">
@@ -417,7 +422,7 @@ function showCVGenerator(id) {
         <h3 class="cv-option-title">Template Design</h3>
         <p class="cv-option-desc">Visual style of the PDF</p>
         <div class="cv-option-cards" id="templateCards">
-          <div class="cv-option-card selected" data-value="classic" onclick="selectCVOption(this, 'template')">
+          <div class="cv-option-card selected" data-value="classic" data-action="select-cv-option" data-group="template">
             <div class="cv-option-card-title">Classic</div>
             <div class="cv-option-card-preview">
               <div class="preview-block preview-classic">
@@ -433,7 +438,7 @@ function showCVGenerator(id) {
             </div>
             <div class="cv-option-card-desc">Single column, serif headers, subtle dividers. Traditional and universally safe.</div>
           </div>
-          <div class="cv-option-card" data-value="modern" onclick="selectCVOption(this, 'template')">
+          <div class="cv-option-card" data-value="modern" data-action="select-cv-option" data-group="template">
             <div class="cv-option-card-title">Modern</div>
             <div class="cv-option-card-preview">
               <div class="preview-block preview-modern">
@@ -458,7 +463,7 @@ function showCVGenerator(id) {
             </div>
             <div class="cv-option-card-desc">Dark header bar with skill tags. Blue accents, professional tech look.</div>
           </div>
-          <div class="cv-option-card" data-value="minimal" onclick="selectCVOption(this, 'template')">
+          <div class="cv-option-card" data-value="minimal" data-action="select-cv-option" data-group="template">
             <div class="cv-option-card-title">Minimal</div>
             <div class="cv-option-card-preview">
               <div class="preview-block preview-minimal">
@@ -483,20 +488,20 @@ function showCVGenerator(id) {
         <h3 class="cv-option-title">Refinement Rounds</h3>
         <p class="cv-option-desc">Each round generates, rates, and improves the CV. More rounds = better quality, higher cost.</p>
         <div id="iterCards" class="cv-option-cards">
-          <div class="cv-option-card" data-iter="1" onclick="selectCVOption(this,'iterCards')">
+          <div class="cv-option-card" data-iter="1" data-action="select-cv-option" data-group="iterCards">
             <strong>1 round</strong><br><small>Fast &middot; ~$0.04</small>
           </div>
-          <div class="cv-option-card selected" data-iter="2" onclick="selectCVOption(this,'iterCards')">
+          <div class="cv-option-card selected" data-iter="2" data-action="select-cv-option" data-group="iterCards">
             <strong>2 rounds</strong><br><small>Recommended &middot; ~$0.07</small>
           </div>
-          <div class="cv-option-card" data-iter="3" onclick="selectCVOption(this,'iterCards')">
+          <div class="cv-option-card" data-iter="3" data-action="select-cv-option" data-group="iterCards">
             <strong>3 rounds</strong><br><small>Thorough &middot; ~$0.10</small>
           </div>
         </div>
       </div>
 
     <div class="cv-generate-bar">
-      <button class="btn-primary" id="generateCVBtn" onclick="generateCV('${job.id}')">Generate CV</button>
+      <button class="btn-primary" id="generateCVBtn" data-action="generate-cv" data-id="${esc(job.id)}">Generate CV</button>
       <span class="section-desc">Uses Claude Sonnet + Haiku. Generates text + PDF.</span>
     </div>
 
@@ -506,7 +511,7 @@ function showCVGenerator(id) {
       <p class="cv-option-desc">These CVs were generated for other jobs and may fit this one too — free, no API call.</p>
       <div class="cv-reuse-list">
         ${getReusableCVs(job.id).map(j => `
-          <div class="cv-reuse-item" onclick="reuseCV('${esc(j.id)}', '${esc(job.id)}')">
+          <div class="cv-reuse-item" data-action="reuse-cv" data-source-id="${esc(j.id)}" data-target-id="${esc(job.id)}">
             <div class="cv-reuse-title">${esc(j.title)} at ${esc(j.company)}</div>
             <div class="cv-reuse-meta">${(j.generatedCVLang || '?').toUpperCase()} &middot; ${j.generatedCV.length} chars</div>
           </div>
@@ -517,8 +522,10 @@ function showCVGenerator(id) {
     <div id="cvOutput"></div>
   `;
   modal.style.display = 'flex';
+  trapFocus(modal);
 }
 
 function closeCVModal() {
   document.getElementById('cvModal').style.display = 'none';
+  releaseFocus();
 }

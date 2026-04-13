@@ -59,12 +59,12 @@ function showNoResults(el) {
     el.innerHTML = `<span class="material-symbols-outlined">search_off</span>
       <h3>No jobs match your filters</h3>
       <p class="filter-breadcrumb">${labels.map(l => '<span class="filter-crumb">' + esc(l) + '</span>').join(' + ')}</p>
-      <a onclick="clearAllFilters()">Clear all filters</a>`;
+      <a data-action="clear-filters">Clear all filters</a>`;
   } else {
     el.innerHTML = `<span class="material-symbols-outlined">search_off</span>
       <h3>No jobs match your filters</h3>
       <p>Try adjusting your search criteria</p>
-      <a onclick="clearAllFilters()">Clear all filters</a>`;
+      <a data-action="clear-filters">Clear all filters</a>`;
   }
   el.style.display = 'block';
 }
@@ -127,7 +127,7 @@ function renderJobs(filtered) {
     return `<tr data-id="${job.id}" class="${isExpired ? 'row-expired' : ''} ${boosted ? 'row-boosted' : ''}">
       <td class="col-score"><span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span></td>
       <td class="col-title">
-        <span class="job-title" onclick="openModal('${job.id}')">${highlight(job.title, searchQuery)}</span>${genBadges}
+        <span class="job-title" data-action="open-modal" data-id="${esc(job.id)}">${highlight(job.title, searchQuery)}</span>${genBadges}
         ${topSkills.length ? `<div class="inline-skills">${topSkills.map(s => `<span class="inline-skill">${esc(s)}</span>`).join('')}</div>` : ''}
       </td>
       <td class="col-company">${highlight(job.company, searchQuery)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.isOutsourcing ? `<span class="outsourcing-badge" title="Likely outsourcing/staffing firm (${esc(job.outsourcingConfidence)}: ${esc(job.outsourcingReason)})">OUT</span>` : ''}${job.goworkRating
@@ -136,7 +136,7 @@ function renderJobs(filtered) {
       <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''} <span class="type-badge ${typeClass}">${capitalize(job.type)}</span></td>
       <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span>${renderExpiryBar(job)}</td>
       <td class="col-status">
-        <select class="status-select status-${job.status}" onchange="setStatus('${job.id}', this.value)">
+        <select class="status-select status-${job.status}" data-action="set-status" data-id="${esc(job.id)}">
           ${['new','interested','applied','interview','rejected','hidden','expired'].map(s =>
             `<option value="${s}" ${job.status === s ? 'selected' : ''}>${capitalize(s)}</option>`
           ).join('')}
@@ -144,11 +144,11 @@ function renderJobs(filtered) {
       </td>
       <td class="col-actions">
         <div class="actions">
-          <button class="btn-action ${isBookmarked ? 'bookmarked' : ''}" onclick="toggleBookmark('${job.id}')" title="Bookmark">&#9733;</button>
-          <button class="btn-action" onclick="openModal('${job.id}')" title="Details">View</button>
-          <button class="btn-action btn-ai ${job.generatedCV ? 'has-generated' : ''}" onclick="openAICV('${job.id}')" title="${job.generatedCV ? 'View generated CV' : 'Generate AI CV'}">CV</button>
-          <button class="btn-action btn-ai ${job.coverLetter ? 'has-generated' : ''}" onclick="openAICoverLetter('${job.id}')" title="${job.coverLetter ? 'View generated CL' : 'Generate AI Cover Letter'}">CL</button>
-          <button class="btn-action btn-ai" id="send-cv-btn-${job.id}" onclick="event.stopPropagation(); sendCV('${job.id}')" title="Generate tailored CV + CL and apply">Send</button>
+          <button class="btn-action ${isBookmarked ? 'bookmarked' : ''}" data-action="toggle-bookmark" data-id="${esc(job.id)}" title="Bookmark">&#9733;</button>
+          <button class="btn-action" data-action="open-modal" data-id="${esc(job.id)}" title="Details">View</button>
+          <button class="btn-action btn-ai ${job.generatedCV ? 'has-generated' : ''}" data-action="open-ai-cv" data-id="${esc(job.id)}" title="${job.generatedCV ? 'View generated CV' : 'Generate AI CV'}">CV</button>
+          <button class="btn-action btn-ai ${job.coverLetter ? 'has-generated' : ''}" data-action="open-ai-cl" data-id="${esc(job.id)}" title="${job.coverLetter ? 'View generated CL' : 'Generate AI Cover Letter'}">CL</button>
+          <button class="btn-action btn-ai" id="send-cv-btn-${job.id}" data-action="send-cv" data-id="${esc(job.id)}" title="Generate tailored CV + CL and apply">Send</button>
         </div>
       </td>
     </tr>`;
@@ -160,7 +160,7 @@ function renderJobs(filtered) {
     const tr = document.createElement('tr');
     tr.id = 'showMoreRow';
     tr.innerHTML = `<td colspan="7" style="text-align:center;padding:12px">
-      <button class="show-more-btn" onclick="showMoreJobs()">Show more (${filtered.length - visibleCount} remaining)</button>
+      <button class="show-more-btn" data-action="show-more">Show more (${filtered.length - visibleCount} remaining)</button>
     </td>`;
     tbody.appendChild(tr);
   }
@@ -195,7 +195,7 @@ function renderJobCards(filtered) {
       salaryStr = '';
     }
 
-    return `<div class="job-card" onclick="openModal('${job.id}')">
+    return `<div class="job-card" data-action="open-modal" data-id="${esc(job.id)}">
       <div class="card-header">
         <div class="card-company-info">
           <span class="card-company">${highlight(job.company, searchQuery)}</span>
@@ -218,7 +218,7 @@ function renderJobCards(filtered) {
 
   if (filtered.length > visibleCount) {
     container.innerHTML += `<div style="width:100%;padding:12px 0">
-      <button class="show-more-btn" onclick="showMoreJobs()">Show more (${filtered.length - visibleCount} remaining)</button>
+      <button class="show-more-btn" data-action="show-more">Show more (${filtered.length - visibleCount} remaining)</button>
     </div>`;
   }
 }
@@ -256,22 +256,18 @@ function renderKanban(filtered) {
   container.innerHTML = columns.map(col => {
     const colJobs = grouped[col.status] || [];
     return `<div class="kanban-column" data-status="${col.status}"
-      ondragover="event.preventDefault(); this.classList.add('drag-over')"
-      ondragleave="this.classList.remove('drag-over')"
-      ondrop="kanbanDrop(event, '${col.status}'); this.classList.remove('drag-over')">
+      data-drop-target="kanban">
       <div class="kanban-header" style="border-color:${col.color}">
         <span>${col.title}</span>
         <span class="kanban-count">${colJobs.length}</span>
       </div>
-      <div class="kanban-cards">${colJobs.length === 0 ? '' : colJobs.map(job => {
+      <div class="kanban-cards">${colJobs.length === 0 ? '<div class="kanban-empty">No jobs</div>' : colJobs.map(job => {
           const ms = job.matchScore || 0;
           const salary = job.salaryMin && job.salaryMax
             ? `${(job.salaryMin/1000).toFixed(0)}k-${(job.salaryMax/1000).toFixed(0)}k`
             : '';
           return `<div class="kanban-card" draggable="true"
-            ondragstart="event.dataTransfer.setData('text/plain','${job.id}'); this.classList.add('dragging')"
-            ondragend="this.classList.remove('dragging')"
-            onclick="openModal('${job.id}')">
+            data-action="open-modal" data-id="${esc(job.id)}" data-drag-id="${esc(job.id)}">
             <div class="kanban-card-top">
               <span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span>
               ${salary ? `<span class="kanban-salary">${salary}</span>` : ''}

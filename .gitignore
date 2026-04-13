@@ -5,6 +5,7 @@ backups/
 
 # Runtime data files (generated, not project assets)
 data/jobs.json
+data/jobs-archive-*.json
 data/runs.json
 data/company-ratings.json
 data/classification-cache.json

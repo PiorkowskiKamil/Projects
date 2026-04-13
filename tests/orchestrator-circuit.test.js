@@ -76,18 +76,20 @@ describe('recordCircuitFailure — thresholds', () => {
     expect(result.blockedUntilMs).toBeLessThanOrEqual(before + 5 * 60 * 1000 + 100);
   });
 
-  test('5 failures: circuit blocked for 30 min', () => {
+  test('5 failures: exponential backoff — trip #3 at 20 min', () => {
     const before = Date.now();
     for (let i = 0; i < 5; i++) recordCircuitFailure(PORTAL);
     const result = checkCircuitBreaker(PORTAL);
     expect(result.allowed).toBe(false);
-    expect(result.blockedUntilMs).toBeGreaterThan(before + 29 * 60 * 1000);
-    expect(result.blockedUntilMs).toBeLessThanOrEqual(before + 30 * 60 * 1000 + 100);
+    // 3rd trip: base 5min * 2^2 = 20 min
+    expect(result.blockedUntilMs).toBeGreaterThan(before + 19 * 60 * 1000);
+    expect(result.blockedUntilMs).toBeLessThanOrEqual(before + 20 * 60 * 1000 + 100);
   });
 
   test('recordCircuitFailure returns updated state object', () => {
     const state = recordCircuitFailure(PORTAL);
     expect(state).toHaveProperty('consecutiveFailures', 1);
+    expect(state).toHaveProperty('consecutiveTrips', 0);
     expect(state).toHaveProperty('blockedUntil');
   });
 });

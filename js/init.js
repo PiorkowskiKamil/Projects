@@ -94,14 +94,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('saveApplySettings')?.addEventListener('click', saveApplySettings);
 
-  // Credential save buttons
-  document.querySelectorAll('.btn-save-cred').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const row = btn.closest('.credential-row');
-      if (row) saveCredential(row.dataset.portal);
-    });
-  });
-
   // Modal close
   document.getElementById('modalClose').addEventListener('click', closeModal);
   document.getElementById('jobModal').addEventListener('click', (e) => {
@@ -227,6 +219,116 @@ document.addEventListener('DOMContentLoaded', () => {
       s.textContent = 'Failed to read file.';
     };
     reader.readAsDataURL(file);
+  });
+
+  // ── Delegated event handlers (replaces inline onclick/onchange/oninput) ──
+
+  // Click actions
+  delegate(document, 'click', '[data-action]', (e, target) => {
+    const action = target.dataset.action;
+    const id = target.dataset.id;
+
+    switch (action) {
+      // Rendering: table, cards, kanban
+      case 'open-modal': openModal(id); break;
+      case 'toggle-bookmark': toggleBookmark(id); break;
+      case 'open-ai-cv': openAICV(id); break;
+      case 'open-ai-cl': openAICoverLetter(id); break;
+      case 'send-cv': e.stopPropagation(); sendCV(id); break;
+      case 'show-more': showMoreJobs(); break;
+      case 'clear-filters': clearAllFilters(); break;
+
+      // Modal: job detail
+      case 'gen-interview-prep': generateInterviewPrep(id); break;
+      case 'boost-company': boostCompany(target.dataset.company); closeModal(); break;
+      case 'block-company': blockCompany(target.dataset.company); closeModal(); break;
+      case 'copy-cl-inline':
+        navigator.clipboard.writeText(
+          target.closest('.modal-cl-section').querySelector('.modal-cl-text').textContent
+        );
+        break;
+
+      // Modal: cover letter
+      case 'close-cl-modal': closeCoverLetterModal(); break;
+      case 'set-gen-lang': setGenLanguage(target.dataset.lang); break;
+      case 'gen-cover-letter': generateCoverLetter(id); break;
+      case 'copy-cover-letter': copyCoverLetter(); break;
+      case 'download-cover-letter': downloadCoverLetter(target.dataset.filename); break;
+      case 'reuse-cl': reuseCL(target.dataset.sourceId, target.dataset.targetId); break;
+
+      // Modal: CV
+      case 'copy-cv': copyCV(); break;
+      case 'download-cv': downloadCV(target.dataset.company); break;
+      case 'download-cv-pdf': downloadCVPdf(id); break;
+      case 'show-cv-generator': showCVGenerator(id); break;
+      case 'generate-cv': generateCV(id); break;
+      case 'reuse-cv': reuseCV(target.dataset.sourceId, target.dataset.targetId); break;
+      case 'select-cv-option': selectCVOption(target, target.dataset.group); break;
+
+      // Auto-apply queue
+      case 'approve-queue': approveQueueItem(target.dataset.jobId); break;
+      case 'reject-queue': rejectQueueItem(target.dataset.jobId); break;
+      case 'preview-queue-cl': previewQueueCL(target.dataset.jobId); break;
+      case 'preview-queue-cv': previewQueueCV(target.dataset.jobId); break;
+
+      // Sync
+      case 'sync-push': syncPush(target.dataset.portal); break;
+      case 'sync-pull': syncPull(target.dataset.portal); break;
+      case 'sync-upload-cv': syncUploadCV(target.dataset.portal); break;
+      case 'select-conflict': selectConflict(Number(target.dataset.idx), target.dataset.choice); break;
+
+      // Filters
+      case 'remove-filter-keyword': removeFilterKeyword(target.dataset.keyword); break;
+
+      // Profile
+      case 'add-entry': addEntry(target.dataset.section); break;
+      case 'remove-entry': removeEntry(target.dataset.section, Number(target.dataset.index)); break;
+
+      // Credentials & sessions
+      case 'save-credential': saveCredential(target.dataset.portal); break;
+      case 'verify-credential': verifyCredential(target.dataset.portal); break;
+      case 'start-portal-login': startPortalLogin(target.dataset.portal); break;
+      case 'capture-portal-session': capturePortalSession(target.dataset.portal); break;
+
+      // Modal close
+      case 'close-cv-modal': closeCVModal(); break;
+    }
+  });
+
+  // Change actions (select, date inputs)
+  delegate(document, 'change', '[data-action]', (e, target) => {
+    const action = target.dataset.action;
+    switch (action) {
+      case 'set-status': setStatus(target.dataset.id, target.value); break;
+      case 'set-applied-via': setAppliedVia(target.dataset.id, target.value); break;
+      case 'set-follow-up': setFollowUpDate(target.dataset.id, target.value); break;
+    }
+  });
+
+  // Input actions (textarea)
+  delegate(document, 'input', '[data-action="update-notes"]', (e, target) => {
+    updateNotes(target.dataset.id, target.value);
+  });
+
+  // Kanban drag & drop (delegated)
+  delegate(document, 'dragstart', '[data-drag-id]', (e, target) => {
+    e.dataTransfer.setData('text/plain', target.dataset.dragId);
+    target.classList.add('dragging');
+  });
+  delegate(document, 'dragend', '[data-drag-id]', (e, target) => {
+    target.classList.remove('dragging');
+  });
+  delegate(document, 'dragover', '[data-drop-target="kanban"]', (e, target) => {
+    e.preventDefault();
+    target.classList.add('drag-over');
+  });
+  delegate(document, 'dragleave', '[data-drop-target="kanban"]', (e, target) => {
+    target.classList.remove('drag-over');
+  });
+  delegate(document, 'drop', '[data-drop-target="kanban"]', (e, target) => {
+    e.preventDefault();
+    target.classList.remove('drag-over');
+    kanbanDrop(e, target.dataset.status);
   });
 
   // Scrape button

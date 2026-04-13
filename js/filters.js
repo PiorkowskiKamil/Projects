@@ -296,7 +296,7 @@ function renderFilterKeywords() {
     return;
   }
   container.innerHTML = keywords.map(kw =>
-    `<span class="keyword-tag">${esc(kw)}<button class="keyword-tag-remove" onclick="removeFilterKeyword('${esc(kw)}')">&times;</button></span>`
+    `<span class="keyword-tag">${esc(kw)}<button class="keyword-tag-remove" data-action="remove-filter-keyword" data-keyword="${esc(kw)}">&times;</button></span>`
   ).join('');
 }
 

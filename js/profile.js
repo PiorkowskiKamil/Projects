@@ -251,7 +251,7 @@ function renderWorkEntries() {
   const entries = profile.workHistory || [];
   document.getElementById('workHistoryEntries').innerHTML = entries.map((w, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('workHistory', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="workHistory" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="title" value="${esc(w.title)}" placeholder="Job title">
         <input data-field="company" value="${esc(w.company)}" placeholder="Company">
@@ -269,7 +269,7 @@ function renderEducationEntries() {
   const entries = profile.education || [];
   document.getElementById('educationEntries').innerHTML = entries.map((e, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('education', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="education" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="institution" value="${esc(e.institution)}" placeholder="Institution">
         <input data-field="degree" value="${esc(e.degree)}" placeholder="Degree / Field">
@@ -286,7 +286,7 @@ function renderProjectEntries() {
   const entries = profile.projects || [];
   document.getElementById('projectEntries').innerHTML = entries.map((p, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('projects', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="projects" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="name" value="${esc(p.name)}" placeholder="Project name">
         <input data-field="techStack" value="${esc(p.techStack)}" placeholder="Tech stack">
@@ -301,7 +301,7 @@ function renderCertEntries() {
   const entries = profile.certifications || [];
   document.getElementById('certEntries').innerHTML = entries.map((c, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('certifications', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="certifications" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="name" value="${esc(c.name)}" placeholder="Certification name">
         <input data-field="issuer" value="${esc(c.issuer)}" placeholder="Issuer">
@@ -315,7 +315,7 @@ function renderLanguageEntries() {
   const entries = profile.languages || [];
   document.getElementById('languageEntries').innerHTML = entries.map((l, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('languages', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="languages" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="language" value="${esc(l.language)}" placeholder="Language">
         <select data-field="level">
@@ -333,7 +333,7 @@ function renderSkillEntries() {
   const entries = profile.skills || [];
   document.getElementById('skillEntries').innerHTML = entries.map((s, i) => `
     <div class="entry-card">
-      <button class="btn-remove" onclick="removeEntry('skills', ${i})">&times;</button>
+      <button class="btn-remove" data-action="remove-entry" data-section="skills" data-index="${i}">&times;</button>
       <div class="entry-row">
         <input data-field="name" value="${esc(s.name)}" placeholder="Skill name (e.g. Python)">
         <select data-field="level">

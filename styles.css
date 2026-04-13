@@ -1865,6 +1865,12 @@ tbody td {
 .kanban-cards:empty {
   padding: 0;
 }
+.kanban-empty {
+  text-align: center;
+  padding: 16px 8px;
+  color: var(--text-subtle);
+  font-size: 0.8rem;
+}
 .kanban-card {
   background: var(--bg);
   border: 1px solid var(--border);

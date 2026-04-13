@@ -3,8 +3,8 @@ import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import Anthropic from '@anthropic-ai/sdk';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync } from 'fs';
-import { join, dirname } from 'path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync, unlinkSync } from 'fs';
+import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -14,13 +14,27 @@ import './polyfills.js';
 import { atomicWriteSync, atomicWriteJsonSync } from './lib/atomic-write.js';
 import { getPuppeteer, launchForPdf, launchForScraping, launchForLogin, launchWithProfile, PDF_OPTIONS, DEFAULT_USER_AGENT } from './lib/browser.js';
 import {
-  EXPERIENCE_TRANSFORMATION_PROMPT, CV_CORRECTION_PROMPT, CV_RATER_PROMPT,
-  buildCVSystemPrompt, buildCLSystemPrompt,
-  parseCVOutput, parseCLOutput, parseRating,
-  cvTextToHtml, coverLetterToHtml
+  EXPERIENCE_TRANSFORMATION_PROMPT,
+  buildCVSystemPrompt, parseCVOutput, cvTextToHtml
 } from './lib/cv-templates.js';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape, addScrapeSSEClient } from './scrape.js';
+import { listArchiveFiles, readArchive } from './lib/archive.js';
+import { scoreAllJobs } from './lib/scoring.js';
+import { parseSalaryText } from './lib/salary-parser.js';
+import {
+  initCredentialCache, getCredentials, getCredentialCache, setCredentialCache,
+  saveCredentialsToDisk, MASTER_PASSWORD, CREDENTIALS_PATH
+} from './lib/credential-vault.js';
+import {
+  buildJobContext, buildProfileContext, rateCVText,
+  generatePDF, generateCLPdf,
+  generateCoverLetter, generateCV, generateInterviewPrep
+} from './lib/ai-pipeline.js';
+import {
+  loadWebhookConfig, saveWebhookConfig, sendDiscordWebhook,
+  processWebhookQueue, enqueueWebhook
+} from './lib/webhooks.js';
 import { runCVTeam } from './agents/cv-team.js';
 import {
   loadQueue, saveQueue, addToQueue, updateQueueItem, removeFromQueue,
@@ -42,88 +56,40 @@ const MODELS = {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
+
+// ── Background task tracking ──────────────────────────────────
+const backgroundTasks = new Map();
+let bgTaskIdCounter = 0;
+
+function trackBackgroundTask(type, description, asyncFn) {
+  const taskId = `bg-${++bgTaskIdCounter}`;
+  const task = { taskId, type, description, status: 'running', error: null, startedAt: new Date().toISOString(), completedAt: null };
+  backgroundTasks.set(taskId, task);
+  asyncFn()
+    .then(() => {
+      task.status = 'completed';
+      task.completedAt = new Date().toISOString();
+    })
+    .catch(err => {
+      task.status = 'error';
+      task.error = err.message;
+      task.completedAt = new Date().toISOString();
+      console.error(`[background-task] ${type} failed:`, err.message);
+    });
+  // Evict old completed tasks (keep last 50)
+  if (backgroundTasks.size > 100) {
+    for (const [id, t] of backgroundTasks) {
+      if (t.status !== 'running' && backgroundTasks.size > 50) backgroundTasks.delete(id);
+    }
+  }
+  return taskId;
+}
 const SCRAPE_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const KEYWORDS_PATH = join(__dirname, 'data', 'search-keywords.json');
-const WEBHOOK_PATH = join(__dirname, 'data', 'webhook-config.json');
-const WEBHOOK_QUEUE_PATH = join(__dirname, 'data', 'webhook-queue.json');
 const DESCRIPTION_CACHE_PATH = join(__dirname, 'data', 'description-cache.json');
 const ANSWER_CACHE_PATH = join(__dirname, 'data', 'answer-cache.json');
 
-function loadWebhookConfig() {
-  try { return JSON.parse(readFileSync(WEBHOOK_PATH, 'utf-8')); }
-  catch { return {}; }
-}
-function saveWebhookConfig(config) {
-  try { atomicWriteJsonSync(WEBHOOK_PATH, config); } catch {}
-}
-
-// ── Webhook retry queue ───────────────────────────────────────
-function loadWebhookQueue() {
-  try { return JSON.parse(readFileSync(WEBHOOK_QUEUE_PATH, 'utf-8')); }
-  catch { return []; }
-}
-function saveWebhookQueue(queue) {
-  try { atomicWriteJsonSync(WEBHOOK_QUEUE_PATH, queue); } catch {}
-}
-
-async function sendDiscordWebhook(webhookUrl, payload) {
-  const response = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Discord returned ${response.status}: ${text.slice(0, 200)}`);
-  }
-}
-
-async function processWebhookQueue() {
-  const queue = loadWebhookQueue();
-  if (!queue.length) return;
-
-  const now = Date.now();
-  const remaining = [];
-
-  for (const item of queue) {
-    if (item.nextAttemptAt && now < item.nextAttemptAt) {
-      remaining.push(item);
-      continue;
-    }
-
-    try {
-      await sendDiscordWebhook(item.webhookUrl, item.payload);
-      console.log(`[webhook-queue] Delivered queued message (id=${item.id}, attempt=${item.attempts})`);
-      // Successfully sent — do not re-add
-    } catch (err) {
-      item.attempts = (item.attempts || 0) + 1;
-      if (item.attempts >= 5) {
-        console.error(`[webhook-queue] Dropped message after 5 failed attempts (id=${item.id}): ${err.message}`);
-      } else {
-        const backoffMs = Math.pow(2, item.attempts) * 1000; // 2s, 4s, 8s, 16s
-        item.nextAttemptAt = now + backoffMs;
-        item.lastError = err.message;
-        console.warn(`[webhook-queue] Retry ${item.attempts}/5 in ${backoffMs / 1000}s (id=${item.id}): ${err.message}`);
-        remaining.push(item);
-      }
-    }
-  }
-
-  saveWebhookQueue(remaining);
-}
-
-function enqueueWebhook(webhookUrl, payload) {
-  const queue = loadWebhookQueue();
-  queue.push({
-    id: crypto.randomBytes(4).toString('hex'),
-    webhookUrl,
-    payload,
-    attempts: 0,
-    nextAttemptAt: 0,
-    enqueuedAt: new Date().toISOString()
-  });
-  saveWebhookQueue(queue);
-}
+// Webhook functions are in lib/webhooks.js
 
 // ── Description cache ─────────────────────────────────────────
 const DESCRIPTION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -191,74 +157,6 @@ function loadSearchKeywords() {
 }
 function saveSearchKeywords(keywords) {
   try { atomicWriteJsonSync(KEYWORDS_PATH, keywords); } catch {}
-}
-
-// ── Credential Vault (AES-256-GCM) ───────────────────────────
-const CREDENTIALS_PATH = join(__dirname, 'data', 'credentials.enc');
-const MASTER_PASSWORD = process.env.MASTER_PASSWORD || null;
-let credentialCache = null; // decrypted credentials held in-memory
-
-function deriveKey(password, salt) {
-  return crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256');
-}
-
-function encryptCredentials(data, password) {
-  const salt = crypto.randomBytes(16);
-  const key = deriveKey(password, salt);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plaintext = JSON.stringify(data);
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return {
-    version: 1,
-    salt: salt.toString('base64'),
-    iv: iv.toString('base64'),
-    tag: tag.toString('base64'),
-    ciphertext: encrypted.toString('base64')
-  };
-}
-
-function decryptCredentials(password) {
-  if (!existsSync(CREDENTIALS_PATH)) return {};
-  try {
-    const stored = JSON.parse(readFileSync(CREDENTIALS_PATH, 'utf-8'));
-    const salt = Buffer.from(stored.salt, 'base64');
-    const iv = Buffer.from(stored.iv, 'base64');
-    const tag = Buffer.from(stored.tag, 'base64');
-    const ciphertext = Buffer.from(stored.ciphertext, 'base64');
-    const key = deriveKey(password, salt);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    return JSON.parse(decrypted.toString('utf8'));
-  } catch (err) {
-    console.error('[vault] Failed to decrypt credentials:', err.message);
-    return null;
-  }
-}
-
-function saveCredentialsToDisk(data, password) {
-  mkdirSync(dirname(CREDENTIALS_PATH), { recursive: true });
-  const encrypted = encryptCredentials(data, password);
-  atomicWriteJsonSync(CREDENTIALS_PATH, encrypted);
-}
-
-function initCredentialCache() {
-  if (!MASTER_PASSWORD) return;
-  credentialCache = decryptCredentials(MASTER_PASSWORD);
-  if (credentialCache === null) {
-    console.error('[vault] Could not decrypt credentials with MASTER_PASSWORD — auto-apply disabled');
-    credentialCache = {};
-  } else {
-    const portals = Object.keys(credentialCache);
-    console.log(`[vault] Credentials loaded for: ${portals.length ? portals.join(', ') : '(none)'}`);
-  }
-}
-
-function getCredentials(portal) {
-  if (!credentialCache) return null;
-  return credentialCache[portal] || null;
 }
 
 // Initialize credential cache on startup
@@ -463,6 +361,46 @@ app.get('/api/jobs/expiry-alerts', (req, res) => {
   }
 });
 
+// ── API: Archived jobs ───────────────────────────────────────────
+app.get('/api/jobs/archived', (req, res) => {
+  const { month } = req.query;
+  if (month) {
+    // Return jobs from a specific month archive
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({ error: 'Invalid month format. Use YYYY-MM', code: 'BAD_REQUEST' });
+    }
+    const jobs = readArchive(month);
+    return res.json({ month, jobs, count: jobs.length });
+  }
+  // Return list of available archive files with counts
+  const files = listArchiveFiles();
+  const archives = files.map(f => {
+    const m = f.replace('jobs-archive-', '').replace('.json', '');
+    const jobs = readArchive(m);
+    return { month: m, count: jobs.length };
+  });
+  res.json({ archives });
+});
+
+// ── API: Re-score all jobs with current profile ──────────────────
+app.post('/api/rescore', generalLimiter, (req, res) => {
+  const dataPath = join(__dirname, 'data', 'jobs.json');
+  const profilePath = join(__dirname, 'data', 'profile.json');
+  if (!existsSync(dataPath)) return res.status(404).json({ error: 'No job data', code: 'NOT_FOUND' });
+  if (!existsSync(profilePath)) return res.status(404).json({ error: 'No profile data', code: 'NOT_FOUND' });
+
+  try {
+    const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
+    const profile = JSON.parse(readFileSync(profilePath, 'utf-8'));
+    const jobs = data.jobs || [];
+    scoreAllJobs(jobs, profile);
+    atomicWriteJsonSync(dataPath, data);
+    res.json({ rescored: jobs.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Rescore failed: ' + err.message, code: 'INTERNAL_ERROR' });
+  }
+});
+
 // ── API: Trigger manual scrape ─────────────────────────────────
 let scrapeInProgress = false;
 
@@ -596,6 +534,12 @@ app.get('/api/status', (req, res) => {
   });
 });
 
+app.get('/api/background-tasks', (req, res) => {
+  const tasks = Array.from(backgroundTasks.values()).reverse();
+  const running = tasks.filter(t => t.status === 'running').length;
+  res.json({ running, tasks });
+});
+
 // ── API: Get company ratings ─────────────────────────────────
 app.get('/api/ratings', (req, res) => {
   const ratingsPath = join(__dirname, 'data', 'company-ratings.json');
@@ -632,48 +576,6 @@ function normalizeBaseSalary(baseSalary) {
   } catch {
     return null;
   }
-}
-
-function parseSalaryText(salaryText) {
-  if (!salaryText) return { min: null, max: null };
-  const hasTys = /tys\.?/i.test(salaryText);
-  const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(salaryText);
-  const isHourly = /\/(h|hr|hour|godz)/i.test(salaryText);
-  const cleaned = salaryText
-    .replace(/\s/g, '')
-    .replace(/tys\.?/gi, 'tys')
-    .replace(/[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '')
-    .replace(/\./g, '');
-  function parseNum(str) {
-    const parts = str.split(',');
-    if (parts.length === 1) return parseFloat(parts[0]);
-    if (parts[parts.length - 1].length === 3 && parts.length <= 3) return parseFloat(parts.join(''));
-    return parseFloat(parts.join('.'));
-  }
-  const rangeMatch = cleaned.match(/([\d,]+)[–\-~]([\d,]+)/);
-  if (rangeMatch) {
-    let min = parseNum(rangeMatch[1]);
-    let max = parseNum(rangeMatch[2]);
-    if (hasTys) { min = Math.round(min * 1000); max = Math.round(max * 1000); }
-    else { min = Math.round(min); max = Math.round(max); }
-    if (isHourly || (min < 500 && max < 500)) { min = Math.round(min * 168); max = Math.round(max * 168); }
-    if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
-    return { min, max };
-  }
-  const singleMatch = cleaned.match(/([\d,]+)/);
-  if (singleMatch) {
-    let val = parseNum(singleMatch[1]);
-    if (hasTys) val *= 1000;
-    val = Math.round(val);
-    if (isHourly || val < 500) val = Math.round(val * 168);
-    if (isAnnual) val = Math.round(val / 12);
-    const isDo = /\bdo\b/i.test(salaryText);
-    const isOd = /\bod\b/i.test(salaryText);
-    if (isDo) return { min: null, max: val };
-    if (isOd) return { min: val, max: null };
-    return { min: val, max: val };
-  }
-  return { min: null, max: null };
 }
 
 // ── API: Fetch full job description on demand ─────────────────
@@ -870,151 +772,16 @@ app.get('/api/job-description', async (req, res) => {
   }
 });
 
-// ── Shared context builders ──────────────────────────────────
-function buildJobContext(job) {
-  const jobSkills = Array.isArray(job.skills) ? job.skills : [];
-  return [
-    `Title: ${job.title}`,
-    `Company: ${job.company}`,
-    job.location ? `Location: ${job.location}` : '',
-    job.type ? `Work type: ${job.type}` : '',
-    job.experience ? `Experience level: ${job.experience}` : '',
-    jobSkills.length ? `Required skills: ${jobSkills.join(', ')}` : '',
-    job.salaryMin && job.salaryMax ? `Salary: ${job.salaryMin}-${job.salaryMax} PLN/month` : '',
-    job.description && job.description !== job.title ? `Description: ${job.description}` : ''
-  ].filter(Boolean).join('\n');
-}
-
-function buildProfileContext(profile) {
-  const skills = Array.isArray(profile.skills) ? profile.skills : [];
-  const workHistory = Array.isArray(profile.workHistory) ? profile.workHistory : [];
-  const education = Array.isArray(profile.education) ? profile.education : [];
-  const projects = Array.isArray(profile.projects) ? profile.projects : [];
-  const certifications = Array.isArray(profile.certifications) ? profile.certifications : [];
-  const languages = Array.isArray(profile.languages) ? profile.languages : [];
-
-  return [
-    `Name: ${profile.name}`,
-    `Current/target role: ${profile.title}`,
-    skills.length ? `Skills: ${skills.map(s => typeof s === 'string' ? s : `${s.name} (${s.level})`).join(', ')}` : '',
-    profile.experience ? `Experience level: ${profile.experience}` : '',
-    profile.preferredType ? `Preferred work type: ${profile.preferredType}` : '',
-    profile.summary ? `Professional summary: ${profile.summary}` : '',
-    workHistory.length ? `Work history:\n${workHistory.map(w => `- ${w.title} at ${w.company} (${w.from}–${w.to})\n  ${w.description}`).join('\n')}` : '',
-    education.length ? `Education:\n${education.map(e => `- ${e.degree} at ${e.institution} (${e.from}–${e.to})`).join('\n')}` : '',
-    projects.length ? `Key projects:\n${projects.map(p => `- ${p.name} [${p.techStack}]: ${p.description}${p.link ? ' (' + p.link + ')' : ''}`).join('\n')}` : '',
-    certifications.length ? `Certifications:\n${certifications.map(c => `- ${c.name} — ${c.issuer} (${c.date})`).join('\n')}` : '',
-    languages.length ? `Languages: ${languages.map(l => `${l.language} (${l.level})`).join(', ')}` : ''
-  ].filter(Boolean).join('\n');
-}
-
-
-
-async function rateCVText(cvText, jobContext, profileContext) {
-  const message = await anthropic.messages.create({
-    model: MODELS.smart,
-    max_tokens: 1500,
-    system: CV_RATER_PROMPT,
-    messages: [{
-      role: 'user',
-      content: `<cv>\n${cvText}\n</cv>\n\n<job>\n${jobContext}\n</job>\n\n<candidate>\n${profileContext}\n</candidate>`
-    }]
-  });
-  return parseRating(message.content[0].text);
-}
-
-// ── CV PDF generator helper ───────────────────────────────────
-async function generatePDF(cvText, profile, template, jobId) {
-  let browser;
-  try {
-    const launched = await launchForPdf();
-    browser = launched.browser;
-    const page = launched.page;
-    const htmlContent = cvTextToHtml(cvText, profile, template);
-    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-    const pdfBuffer = await page.pdf(PDF_OPTIONS);
-
-    const filename = `${(jobId || 'cv-' + Date.now())}.pdf`;
-    const pdfPath = join(CVS_DIR, filename);
-    writeFileSync(pdfPath, pdfBuffer);
-
-    console.log(`[AI] CV PDF generated: ${filename}`);
-    return { pdfPath: `data/cvs/${filename}`, pdfBase64: pdfBuffer.toString('base64') };
-  } finally {
-    if (browser) try { await browser.close(); } catch {}
-  }
-}
-
-// ── Cover Letter PDF generator helper ────────────────────────
-async function generateCLPdf(clText, profile, job, jobId) {
-  let browser;
-  try {
-    const launched = await launchForPdf();
-    browser = launched.browser;
-    const page = launched.page;
-    const htmlContent = coverLetterToHtml(clText, profile, job);
-    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-    const pdfBuffer = await page.pdf(PDF_OPTIONS);
-
-    const filename = `cl-${(jobId || Date.now())}.pdf`;
-    const pdfPath = join(CLS_DIR, filename);
-    writeFileSync(pdfPath, pdfBuffer);
-
-    console.log(`[AI] Cover letter PDF generated: ${filename}`);
-    return { pdfPath: `data/cover-letters/${filename}`, pdfBase64: pdfBuffer.toString('base64') };
-  } finally {
-    if (browser) try { await browser.close(); } catch {}
-  }
-}
+// Context builders and AI helpers are in lib/ai-pipeline.js
 
 // ── AI: Generate Cover Letter ─────────────────────────────────
 app.post('/api/generate-cover-letter', aiLimiter, async (req, res) => {
-  if (!anthropic) {
-    return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
-  }
-
+  if (!anthropic) return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
   const { profile, job, language = 'en' } = req.body;
-  if (!profile || !job) {
-    return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
-  }
-
-  const jobContext = buildJobContext(job);
-  const profileContext = buildProfileContext(profile);
-  const isPL = language === 'pl';
-
+  if (!profile || !job) return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
   try {
-    const message = await anthropic.messages.create({
-      model: MODELS.fast,
-      max_tokens: 2000,
-      system: buildCLSystemPrompt(language),
-      messages: [{
-        role: 'user',
-        content: `${isPL ? 'Napisz list motywacyjny dla tego kandydata aplikującego na to stanowisko.' : 'Write a cover letter for this candidate applying to this job.'}
-
-<candidate>
-${profileContext}
-</candidate>
-
-<job>
-${jobContext}
-</job>`
-      }]
-    });
-
-    const { coverLetter, tailoringNotes, filenameSuggestion } = parseCLOutput(message.content[0].text);
-
-    // Generate PDF
-    let clPdfPath = null;
-    let clPdfBase64 = null;
-    try {
-      const result = await generateCLPdf(coverLetter, profile, job, job.id);
-      clPdfPath = result.pdfPath;
-      clPdfBase64 = result.pdfBase64;
-    } catch (pdfErr) {
-      console.error('[AI] Cover letter PDF generation failed:', pdfErr.message);
-    }
-
-    res.json({ coverLetter, tailoringNotes, filenameSuggestion, clPdfPath, clPdfBase64 });
+    const result = await generateCoverLetter(anthropic, MODELS, profile, job, language);
+    res.json(result);
   } catch (err) {
     console.error('[AI] Cover letter generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -1023,32 +790,12 @@ ${jobContext}
 
 // ── AI: Generate CV ───────────────────────────────────────────
 app.post('/api/generate-cv', aiLimiter, async (req, res) => {
-  if (!anthropic) {
-    return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
-  }
-
+  if (!anthropic) return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
   const { profile, job, format = 'chronological', language = 'en' } = req.body;
-  if (!profile || !job) {
-    return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
-  }
-
-  const jobContext = buildJobContext(job);
-  const profileContext = buildProfileContext(profile);
-
+  if (!profile || !job) return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
   try {
-    const message = await anthropic.messages.create({
-      model: MODELS.smart,
-      max_tokens: 4000,
-      system: buildCVSystemPrompt(language),
-      messages: [{
-        role: 'user',
-        content: `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`
-      }]
-    });
-
-    const raw = message.content[0].text;
-    const { cvText, tailoringNotes, filenameSuggestion } = parseCVOutput(raw);
-    res.json({ cv: cvText, tailoringNotes, filenameSuggestion, format });
+    const result = await generateCV(anthropic, MODELS, profile, job, language);
+    res.json({ ...result, format });
   } catch (err) {
     console.error('[AI] CV generation failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -1058,38 +805,11 @@ app.post('/api/generate-cv', aiLimiter, async (req, res) => {
 // ── AI: Interview Prep Sheet ──────────────────────────────────
 app.post('/api/generate-interview-prep', aiLimiter, async (req, res) => {
   if (!anthropic) return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
-
   const { profile: prof, job } = req.body;
   if (!prof || !job) return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
-
   try {
-    const jobContext = buildJobContext(job);
-    const profileContext = buildProfileContext(prof);
-
-    const message = await anthropic.messages.create({
-      model: MODELS.fast,
-      max_tokens: 2000,
-      system: `You are a career coach preparing a candidate for a job interview. Generate a practical interview prep sheet.
-
-Include these sections:
-1. COMPANY SNAPSHOT — What to know about the company (2-3 bullet points based on available info)
-2. TECHNICAL QUESTIONS — 5-7 likely technical questions based on the required skills
-3. BEHAVIORAL QUESTIONS — 3-4 questions common for this role level
-4. YOUR TALKING POINTS — 3-4 ways to connect the candidate's experience to this role's requirements
-5. QUESTIONS TO ASK THEM — 3-4 thoughtful questions the candidate should ask the interviewer
-
-Rules:
-- Be specific to this exact role and company, not generic
-- Reference the candidate's actual projects and skills from their profile
-- Keep each bullet concise (1-2 sentences)
-- Output plain text with section headers, no markdown formatting`,
-      messages: [{
-        role: 'user',
-        content: `Prepare me for an interview:\n\n<my_profile>\n${profileContext}\n</my_profile>\n\n<target_job>\n${jobContext}\n</target_job>`
-      }]
-    });
-
-    res.json({ prep: message.content[0].text });
+    const result = await generateInterviewPrep(anthropic, MODELS, prof, job);
+    res.json(result);
   } catch (err) {
     console.error('[AI] Interview prep failed:', err.message);
     res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
@@ -1390,7 +1110,8 @@ app.get('/api/credentials/status', (req, res) => {
   if (!MASTER_PASSWORD) {
     return res.json({ enabled: false, portals: [], verified: {} });
   }
-  const portals = credentialCache ? Object.keys(credentialCache) : [];
+  const cache = getCredentialCache();
+  const portals = cache ? Object.keys(cache) : [];
   res.json({ enabled: true, portals, verified: verifyResults });
 });
 
@@ -1406,9 +1127,10 @@ app.put('/api/credentials', generalLimiter, (req, res) => {
   if (!validPortals.includes(portal)) {
     return res.status(400).json({ error: `Invalid portal. Use: ${validPortals.join(', ')}`, code: 'VALIDATION_ERROR' });
   }
-  if (!credentialCache) credentialCache = {};
-  credentialCache[portal] = { email, password };
-  saveCredentialsToDisk(credentialCache, MASTER_PASSWORD);
+  let cache = getCredentialCache();
+  if (!cache) { cache = {}; setCredentialCache(cache); }
+  cache[portal] = { email, password };
+  saveCredentialsToDisk(cache, MASTER_PASSWORD);
   console.log(`[vault] Credentials saved for ${portal}`);
   res.json({ saved: true, portal });
 });
@@ -1418,11 +1140,12 @@ app.delete('/api/credentials/:portal', generalLimiter, (req, res) => {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
   }
   const { portal } = req.params;
-  if (!credentialCache || !credentialCache[portal]) {
+  const cache = getCredentialCache();
+  if (!cache || !cache[portal]) {
     return res.status(404).json({ error: `No credentials found for ${portal}`, code: 'NOT_FOUND' });
   }
-  delete credentialCache[portal];
-  saveCredentialsToDisk(credentialCache, MASTER_PASSWORD);
+  delete cache[portal];
+  saveCredentialsToDisk(cache, MASTER_PASSWORD);
   console.log(`[vault] Credentials removed for ${portal}`);
   res.json({ deleted: true, portal });
 });
@@ -1500,24 +1223,25 @@ app.post('/api/session/capture', generalLimiter, async (req, res) => {
     }
 
     // Store cookies in credential vault
-    if (!credentialCache) credentialCache = {};
-    if (!credentialCache[portal]) credentialCache[portal] = {};
-    credentialCache[portal].cookies = cookies;
-    credentialCache[portal].cookiesCapturedAt = new Date().toISOString();
-    credentialCache[portal].cookiesExpiry = new Date(Date.now() + SESSION_EXPIRY_MS).toISOString();
-    saveCredentialsToDisk(credentialCache, MASTER_PASSWORD);
+    let cache = getCredentialCache();
+    if (!cache) { cache = {}; setCredentialCache(cache); }
+    if (!cache[portal]) cache[portal] = {};
+    cache[portal].cookies = cookies;
+    cache[portal].cookiesCapturedAt = new Date().toISOString();
+    cache[portal].cookiesExpiry = new Date(Date.now() + SESSION_EXPIRY_MS).toISOString();
+    saveCredentialsToDisk(cache, MASTER_PASSWORD);
 
     // Close the browser
     try { await session.browser.close(); } catch {}
     delete activeSessions[portal];
 
-    console.log(`[session] Captured ${cookies.length} cookies for ${portal} (expires ${credentialCache[portal].cookiesExpiry})`);
+    console.log(`[session] Captured ${cookies.length} cookies for ${portal} (expires ${cache[portal].cookiesExpiry})`);
     res.json({
       success: true,
       portal,
       cookieCount: cookies.length,
-      capturedAt: credentialCache[portal].cookiesCapturedAt,
-      expiresAt: credentialCache[portal].cookiesExpiry
+      capturedAt: cache[portal].cookiesCapturedAt,
+      expiresAt: cache[portal].cookiesExpiry
     });
   } catch (err) {
     res.status(500).json({ error: `Cookie capture failed: ${err.message}` });
@@ -1549,7 +1273,7 @@ app.post('/api/credentials/:portal/verify', generalLimiter, async (req, res) => 
     // getBrowserForPortal() which opens visible windows and holds userDataDir locks.
     const profileDir = join(BROWSER_PROFILES_DIR, portal.replace(/[^a-z0-9.-]/gi, '_'));
     mkdirSync(profileDir, { recursive: true });
-    const creds = credentialCache?.[portal];
+    const creds = getCredentialCache()?.[portal];
     const validCookies = creds?.cookies?.length && new Date(creds.cookiesExpiry || 0) > new Date()
       ? creds.cookies : undefined;
     const launched = await launchWithProfile(profileDir, { cookies: validCookies });
@@ -1585,7 +1309,7 @@ app.get('/api/session/status', (req, res) => {
   const portals = Object.keys(LOGIN_URLS).filter(k => LOGIN_URLS[k]);
 
   for (const portal of portals) {
-    const creds = credentialCache?.[portal];
+    const creds = getCredentialCache()?.[portal];
     if (creds?.cookies?.length && creds.cookiesExpiry) {
       const expiry = new Date(creds.cookiesExpiry);
       const now = new Date();
@@ -1628,9 +1352,7 @@ app.post('/api/apply-queue', generalLimiter, async (req, res) => {
     results.push({ jobId, ...result });
   }
   // Trigger background CV+CL generation for newly queued items
-  generateForQueuedItems().catch(err =>
-    console.error('[auto-apply] Background generation failed:', err.message)
-  );
+  trackBackgroundTask('generate', 'CV+CL generation for queued items', generateForQueuedItems);
   res.json({ queued: results.filter(r => r.added).length, results });
 });
 
@@ -1732,8 +1454,9 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
       // 4. Mark ready, auto-approve, trigger processing
       updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, coverLetter, clPdfPath });
       approveItem(jobId);
-      processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun: false })
-        .catch(err => console.error('[apply-one] Process failed:', err.message));
+      trackBackgroundTask('apply', `Process approved job ${jobId}`, () =>
+        processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun: false })
+      );
 
     } catch (err) {
       console.error(`[apply-one] Failed for ${jobId}:`, err.message);
@@ -2284,11 +2007,13 @@ async function generateForQueuedItems() {
       const jobsPath = join(__dirname, 'data', 'jobs.json');
       let jobData = null;
       if (existsSync(jobsPath)) {
-        const allJobs = JSON.parse(readFileSync(jobsPath, 'utf-8'));
-        jobData = (allJobs.jobs || []).find(j => j.id === item.jobId);
+        try {
+          const allJobs = JSON.parse(readFileSync(jobsPath, 'utf-8'));
+          jobData = (allJobs?.jobs || []).find(j => j.id === item.jobId) || null;
+        } catch { /* fall through to fallback */ }
       }
       if (!jobData) {
-        jobData = { title: item.jobTitle, company: item.jobCompany, url: item.jobUrl };
+        jobData = { title: item.jobTitle || 'Unknown', company: item.jobCompany || 'Unknown', url: item.jobUrl || '' };
       }
 
       // Read profile from the request or from a saved profile
@@ -2699,7 +2424,27 @@ async function scheduledScrape() {
   }
 }
 
+// ── Export for integration tests ──────────────────────────────
+export { app };
+
+// ── Env variable validation ──────────────────────────────────────
+function validateEnv() {
+  const checks = [
+    { name: 'ANTHROPIC_API_KEY', impact: 'AI features (CV generation, classification) disabled' },
+    { name: 'MASTER_PASSWORD', impact: 'Credential vault disabled — auto-apply won\'t work' },
+    { name: 'FIRECRAWL_URL', impact: 'Skill enrichment via Firecrawl disabled' },
+  ];
+  for (const { name, impact } of checks) {
+    if (!process.env[name]) {
+      console.warn(`[env] ⚠ ${name} not set — ${impact}`);
+    }
+  }
+}
+
 // ── Start server ───────────────────────────────────────────────
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+if (isDirectRun) {
+validateEnv();
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`
   ====================================
@@ -2713,6 +2458,21 @@ app.listen(PORT, '127.0.0.1', () => {
    Auto-scrape: every ${SCRAPE_INTERVAL_MS / 60000} minutes
   ====================================
   `);
+
+  // Clean up stale .tmp files from interrupted atomic writes
+  try {
+    const dataDir = join(__dirname, 'data');
+    if (existsSync(dataDir)) {
+      for (const f of readdirSync(dataDir)) {
+        if (f.endsWith('.tmp')) {
+          try { unlinkSync(join(dataDir, f)); } catch {}
+          console.log(`[server] Cleaned up stale temp file: ${f}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[server] .tmp cleanup failed:', err.message);
+  }
 
   // Run first scrape on startup (if no data exists)
   const dataPath = join(__dirname, 'data', 'jobs.json');
@@ -2732,3 +2492,4 @@ app.listen(PORT, '127.0.0.1', () => {
     processWebhookQueue().catch(err => console.error('[webhook-queue] Scheduled flush failed:', err.message));
   }, 60 * 1000);
 });
+}

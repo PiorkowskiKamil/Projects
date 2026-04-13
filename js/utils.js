@@ -51,6 +51,43 @@ function hashCode(str) {
   return Math.abs(hash);
 }
 
+let _focusTrapEl = null;
+let _previousFocus = null;
+const _focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function trapFocus(el) {
+  _previousFocus = document.activeElement;
+  _focusTrapEl = el;
+  const focusable = el.querySelectorAll(_focusableSelector);
+  if (focusable.length) focusable[0].focus();
+  document.addEventListener('keydown', _handleFocusTrap);
+}
+
+function releaseFocus() {
+  document.removeEventListener('keydown', _handleFocusTrap);
+  _focusTrapEl = null;
+  if (_previousFocus) { _previousFocus.focus(); _previousFocus = null; }
+}
+
+function _handleFocusTrap(e) {
+  if (e.key !== 'Tab' || !_focusTrapEl) return;
+  const focusable = Array.from(_focusTrapEl.querySelectorAll(_focusableSelector));
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+function delegate(parent, event, selector, handler) {
+  parent.addEventListener(event, (e) => {
+    const target = e.target.closest(selector);
+    if (target && parent.contains(target)) {
+      handler(e, target);
+    }
+  });
+}
+
 function companyAvatar(name) {
   const initial = (name || '?')[0].toUpperCase();
   const hue = hashCode(name) % 360;
@@ -97,4 +134,19 @@ function scoreGradient(score) {
     lit = Math.round(35 + t * 12);
   }
   return `color: #1a1a1a; background: hsl(${hue}, ${sat}%, ${lit}%);`;
+}
+
+function showLoading(el, message) {
+  if (!el) return;
+  el.innerHTML = `<div class="state-message generating-indicator">${esc(message || 'Loading...')}</div>`;
+}
+
+function showEmpty(el, icon, title, subtitle) {
+  if (!el) return;
+  el.innerHTML = `<div class="empty-state"><span class="material-symbols-outlined">${esc(icon || 'inbox')}</span><h3>${esc(title || 'Nothing here')}</h3>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>`;
+}
+
+function showError(el, message) {
+  if (!el) return;
+  el.innerHTML = `<div class="error-message">${esc(message || 'Something went wrong')}</div>`;
 }

@@ -89,13 +89,13 @@ function renderQueueCard(item, mode) {
   let actions = '';
   if (mode === 'pending' && (item.state === 'ready' || item.state === 'gen_failed')) {
     actions = `
-      <button class="btn-approve" onclick="approveQueueItem('${esc(item.jobId)}')">&#10004; Approve</button>
-      <button class="btn-reject" onclick="rejectQueueItem('${esc(item.jobId)}')">&#10008; Reject</button>
-      ${item.coverLetter ? `<button onclick="previewQueueCL('${esc(item.jobId)}')">View CL</button>` : ''}
-      ${item.cvText ? `<button onclick="previewQueueCV('${esc(item.jobId)}')">View CV</button>` : ''}
+      <button class="btn-approve" data-action="approve-queue" data-job-id="${esc(item.jobId)}">&#10004; Approve</button>
+      <button class="btn-reject" data-action="reject-queue" data-job-id="${esc(item.jobId)}">&#10008; Reject</button>
+      ${item.coverLetter ? `<button data-action="preview-queue-cl" data-job-id="${esc(item.jobId)}">View CL</button>` : ''}
+      ${item.cvText ? `<button data-action="preview-queue-cv" data-job-id="${esc(item.jobId)}">View CV</button>` : ''}
     `;
   } else if (mode === 'approved' && item.state === 'approved') {
-    actions = `<button class="btn-reject" onclick="rejectQueueItem('${esc(item.jobId)}')">Remove</button>`;
+    actions = `<button class="btn-reject" data-action="reject-queue" data-job-id="${esc(item.jobId)}">Remove</button>`;
   }
 
   return `<div class="queue-card">
@@ -496,9 +496,9 @@ function renderSyncPortalGrid() {
         ${allFields.map(f => `<label><input type="checkbox" checked data-field="${f}" data-portal="${esc(portal)}"> ${syncLabels[f] || f}</label>`).join('')}
       </div>` : '<div class="sync-field-checks" style="font-size:0.8rem;color:var(--text-muted)">CV upload only</div>'}
       <div class="sync-portal-actions">
-        ${pushFields.length ? `<button onclick="syncPush('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>Push</button>` : ''}
-        ${pullFields.length ? `<button onclick="syncPull('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>Pull</button>` : ''}
-        ${canUpload ? `<button onclick="syncUploadCV('${esc(portal)}')" ${hasCreds ? '' : 'disabled'}>CV</button>` : ''}
+        ${pushFields.length ? `<button data-action="sync-push" data-portal="${esc(portal)}" ${hasCreds ? '' : 'disabled'}>Push</button>` : ''}
+        ${pullFields.length ? `<button data-action="sync-pull" data-portal="${esc(portal)}" ${hasCreds ? '' : 'disabled'}>Pull</button>` : ''}
+        ${canUpload ? `<button data-action="sync-upload-cv" data-portal="${esc(portal)}" ${hasCreds ? '' : 'disabled'}>CV</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -695,11 +695,11 @@ function showConflictModal(conflicts, mergedProfile) {
       return `<div class="conflict-item">
         <div class="conflict-field-name">${esc(fieldLabel)} &mdash; ${c.newItems.length} new found</div>
         <div class="conflict-values">
-          <div class="conflict-value selected" data-idx="${i}" data-choice="add" onclick="selectConflict(${i},'add')">
+          <div class="conflict-value selected" data-idx="${i}" data-choice="add" data-action="select-conflict">
             <span class="conflict-source">Add all</span>
             <span class="conflict-text">${c.newItems.map(s => esc(s)).join(', ')}</span>
           </div>
-          <div class="conflict-value" data-idx="${i}" data-choice="skip" onclick="selectConflict(${i},'skip')">
+          <div class="conflict-value" data-idx="${i}" data-choice="skip" data-action="select-conflict">
             <span class="conflict-source">Skip</span>
             <span class="conflict-text">Keep current only</span>
           </div>
@@ -710,11 +710,11 @@ function showConflictModal(conflicts, mergedProfile) {
     return `<div class="conflict-item">
       <div class="conflict-field-name">${esc(fieldLabel)}</div>
       <div class="conflict-values">
-        <div class="conflict-value" data-idx="${i}" data-choice="current" onclick="selectConflict(${i},'current')">
+        <div class="conflict-value" data-idx="${i}" data-choice="current" data-action="select-conflict">
           <span class="conflict-source">Current</span>
           <span class="conflict-text">${esc(String(currentStr).slice(0, 100))}</span>
         </div>
-        <div class="conflict-value selected" data-idx="${i}" data-choice="recommended" onclick="selectConflict(${i},'recommended')">
+        <div class="conflict-value selected" data-idx="${i}" data-choice="recommended" data-action="select-conflict">
           <span class="conflict-source">${esc(c.recommendedSource || 'Portal')}</span>
           <span class="conflict-text">${esc(String(recommendedStr).slice(0, 100))}</span>
         </div>

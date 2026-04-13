@@ -25,7 +25,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="sidebar-stats" id="headerStats"></div>
-      <button class="theme-toggle" id="themeToggle" title="Toggle light/dark theme">&#9788;</button>
+      <button class="theme-toggle" id="themeToggle" title="Toggle light/dark theme" aria-label="Toggle light/dark theme">&#9788;</button>
     </div>
   </aside>
 
@@ -43,9 +43,9 @@
         <span class="scrape-status" id="scrapeStatus"></span>
         <button class="btn-export" id="exportCsv" title="Export filtered jobs to CSV">Export CSV</button>
         <div class="view-toggle">
-          <button class="view-btn active" data-view="table" title="Table view">&#9776;</button>
-          <button class="view-btn" data-view="cards" title="Card view">&#9638;</button>
-          <button class="view-btn" data-view="kanban" title="Kanban view">&#9635;</button>
+          <button class="view-btn active" data-view="table" title="Table view" aria-label="Table view">&#9776;</button>
+          <button class="view-btn" data-view="cards" title="Card view" aria-label="Card view">&#9638;</button>
+          <button class="view-btn" data-view="kanban" title="Kanban view" aria-label="Kanban view">&#9635;</button>
         </div>
         <div class="preset-wrapper">
           <select id="searchPresets" class="preset-select" title="Saved search presets">
@@ -55,7 +55,7 @@
           <button class="btn-sm btn-del-preset" id="deletePreset" title="Delete selected preset">&minus;</button>
         </div>
         <button class="btn-notify" id="enableNotify" title="Enable desktop job alerts">Alerts</button>
-        <button class="filter-toggle" id="filterToggle" title="Filters">&#9881;<span class="filter-count-badge" id="filterCountBadge" style="display:none"></span></button>
+        <button class="filter-toggle" id="filterToggle" title="Filters" aria-label="Toggle filters">&#9881;<span class="filter-count-badge" id="filterCountBadge" style="display:none"></span></button>
       </div>
     </div>
 
@@ -208,7 +208,7 @@
         <span class="material-symbols-outlined">search_off</span>
         <h3>No jobs match your filters</h3>
         <p>Try adjusting your search criteria</p>
-        <a onclick="clearAllFilters()">Clear all filters</a>
+        <a data-action="clear-filters">Clear all filters</a>
       </div>
     </section>
 
@@ -294,7 +294,7 @@
           <div class="form-section">
             <h3 class="form-section-title">Skills</h3>
             <div id="skillEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('skills')">+ Add Skill</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="skills">+ Add Skill</button>
           </div>
 
           <div class="form-group">
@@ -340,31 +340,31 @@
           <div class="form-section">
             <h3 class="form-section-title">Work History</h3>
             <div id="workHistoryEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('workHistory')">+ Add Position</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="workHistory">+ Add Position</button>
           </div>
 
           <div class="form-section">
             <h3 class="form-section-title">Education</h3>
             <div id="educationEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('education')">+ Add Education</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="education">+ Add Education</button>
           </div>
 
           <div class="form-section">
             <h3 class="form-section-title">Key Projects</h3>
             <div id="projectEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('projects')">+ Add Project</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="projects">+ Add Project</button>
           </div>
 
           <div class="form-section">
             <h3 class="form-section-title">Certifications</h3>
             <div id="certEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('certifications')">+ Add Certification</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="certifications">+ Add Certification</button>
           </div>
 
           <div class="form-section">
             <h3 class="form-section-title">Languages</h3>
             <div id="languageEntries"></div>
-            <button class="btn-secondary btn-add" onclick="addEntry('languages')">+ Add Language</button>
+            <button class="btn-secondary btn-add" data-action="add-entry" data-section="languages">+ Add Language</button>
           </div>
 
           <div class="profile-io-actions">
@@ -479,9 +479,9 @@
   </main>
 
   <!-- Auto Apply Settings Modal -->
-  <div id="applySettingsModal" class="modal" style="display:none">
+  <div id="applySettingsModal" class="modal" style="display:none" role="dialog" aria-modal="true" aria-label="Auto Apply Settings">
     <div class="modal-content modal-wide">
-      <button class="modal-close" id="applySettingsClose">&times;</button>
+      <button class="modal-close" id="applySettingsClose" aria-label="Close">&times;</button>
       <h2>Auto Apply Settings</h2>
 
       <div class="apply-settings-grid">
@@ -510,12 +510,12 @@
               <span class="cred-verify-icon" id="credVerify-linkedin" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('linkedin')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-linkedin" onclick="verifyCredential('linkedin')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="linkedin">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-linkedin" data-action="verify-credential" data-portal="linkedin">Test</button>
               <div class="session-row" data-portal="linkedin">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('linkedin')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('linkedin')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="linkedin">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="linkedin" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="pracuj.pl">
@@ -523,12 +523,12 @@
               <span class="cred-verify-icon" id="credVerify-pracuj.pl" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('pracuj.pl')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-pracuj.pl" onclick="verifyCredential('pracuj.pl')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="pracuj.pl">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-pracuj.pl" data-action="verify-credential" data-portal="pracuj.pl">Test</button>
               <div class="session-row" data-portal="pracuj.pl">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('pracuj.pl')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('pracuj.pl')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="pracuj.pl">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="pracuj.pl" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="justjoin.it">
@@ -536,12 +536,12 @@
               <span class="cred-verify-icon" id="credVerify-justjoin.it" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('justjoin.it')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-justjoin.it" onclick="verifyCredential('justjoin.it')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="justjoin.it">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-justjoin.it" data-action="verify-credential" data-portal="justjoin.it">Test</button>
               <div class="session-row" data-portal="justjoin.it">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('justjoin.it')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('justjoin.it')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="justjoin.it">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="justjoin.it" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="rocketjobs">
@@ -549,12 +549,12 @@
               <span class="cred-verify-icon" id="credVerify-rocketjobs" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('rocketjobs')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-rocketjobs" onclick="verifyCredential('rocketjobs')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="rocketjobs">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-rocketjobs" data-action="verify-credential" data-portal="rocketjobs">Test</button>
               <div class="session-row" data-portal="rocketjobs">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('rocketjobs')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('rocketjobs')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="rocketjobs">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="rocketjobs" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="nofluffjobs">
@@ -562,12 +562,12 @@
               <span class="cred-verify-icon" id="credVerify-nofluffjobs" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('nofluffjobs')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-nofluffjobs" onclick="verifyCredential('nofluffjobs')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="nofluffjobs">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-nofluffjobs" data-action="verify-credential" data-portal="nofluffjobs">Test</button>
               <div class="session-row" data-portal="nofluffjobs">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('nofluffjobs')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('nofluffjobs')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="nofluffjobs">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="nofluffjobs" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="indeed">
@@ -575,12 +575,12 @@
               <span class="cred-verify-icon" id="credVerify-indeed" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('indeed')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-indeed" onclick="verifyCredential('indeed')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="indeed">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-indeed" data-action="verify-credential" data-portal="indeed">Test</button>
               <div class="session-row" data-portal="indeed">
                 <span class="session-status session-none">No session</span>
-                <button class="btn-sm btn-login-portal" onclick="startPortalLogin('indeed')">Login</button>
-                <button class="btn-sm btn-capture-session" onclick="capturePortalSession('indeed')" style="display:none">Done</button>
+                <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="indeed">Login</button>
+                <button class="btn-sm btn-capture-session" data-action="capture-portal-session" data-portal="indeed" style="display:none">Done</button>
               </div>
             </div>
             <div class="credential-row" data-portal="bulldogjob">
@@ -588,8 +588,8 @@
               <span class="cred-verify-icon" id="credVerify-bulldogjob" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
-              <button class="btn-sm btn-save-cred" onclick="saveCredential('bulldogjob')">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-bulldogjob" onclick="verifyCredential('bulldogjob')">Test</button>
+              <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="bulldogjob">Save</button>
+              <button class="btn-sm btn-verify-cred" id="verifyBtn-bulldogjob" data-action="verify-credential" data-portal="bulldogjob">Test</button>
               <div class="session-row" data-portal="bulldogjob">
                 <span class="session-status session-none" style="font-style:italic">No login needed</span>
               </div>
@@ -601,33 +601,33 @@
   </div>
 
   <!-- Cover letter modal -->
-  <div id="coverLetterModal" class="modal" style="display:none">
+  <div id="coverLetterModal" class="modal" style="display:none" role="dialog" aria-modal="true" aria-label="Cover Letter">
     <div class="modal-content modal-wide">
-      <button class="modal-close" id="coverLetterClose">&times;</button>
+      <button class="modal-close" id="coverLetterClose" aria-label="Close">&times;</button>
       <div id="coverLetterBody"></div>
     </div>
   </div>
 
   <!-- CV generator modal -->
-  <div id="cvModal" class="modal" style="display:none">
+  <div id="cvModal" class="modal" style="display:none" role="dialog" aria-modal="true" aria-label="CV Generator">
     <div class="modal-content modal-wide">
-      <button class="modal-close" onclick="closeCVModal()">&times;</button>
+      <button class="modal-close" data-action="close-cv-modal" aria-label="Close">&times;</button>
       <div id="cvModalBody"></div>
     </div>
   </div>
 
   <!-- Job detail modal -->
-  <div id="jobModal" class="modal" style="display:none">
+  <div id="jobModal" class="modal" style="display:none" role="dialog" aria-modal="true" aria-label="Job Details">
     <div class="modal-content">
-      <button class="modal-close" id="modalClose">&times;</button>
+      <button class="modal-close" id="modalClose" aria-label="Close">&times;</button>
       <div id="modalBody"></div>
     </div>
   </div>
 
   <!-- Sync Conflict Resolution Modal -->
-  <div id="syncConflictModal" class="modal" style="display:none">
+  <div id="syncConflictModal" class="modal" style="display:none" role="dialog" aria-modal="true" aria-label="Profile Sync Conflicts">
     <div class="modal-content modal-wide">
-      <button class="modal-close" id="syncConflictClose">&times;</button>
+      <button class="modal-close" id="syncConflictClose" aria-label="Close">&times;</button>
       <h2>Review Profile Sync</h2>
       <p class="section-desc">Some fields differ between your local profile and portal data. Choose which to keep.</p>
       <div id="conflictList"></div>

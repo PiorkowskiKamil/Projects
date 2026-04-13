@@ -54,7 +54,7 @@ async function generateCoverLetter(id) {
       <h2>AI Cover Letter</h2>
       <div class="error-message">Failed to generate: ${esc(err.message)}<br><small>Make sure the server is running and ANTHROPIC_API_KEY is set in .env</small></div>
       <div class="cover-letter-actions">
-        <button class="btn-secondary" onclick="closeCoverLetterModal()">Close</button>
+        <button class="btn-secondary" data-action="close-cl-modal">Close</button>
       </div>
     `;
   }

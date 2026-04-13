@@ -20,74 +20,10 @@ function mapWorkType(modes) {
   return 'onsite';
 }
 
-function parseSalary(salaryText) {
-  if (!salaryText) return { min: null, max: null };
+import { parseSalaryText } from '../lib/salary-parser.js';
 
-  // Detect "tys." (Polish abbreviation for thousands) before stripping
-  const hasTys = /tys\.?/i.test(salaryText);
-  const isAnnual = /\/(yr|year|rok|rocznie|annual)/i.test(salaryText);
-  const isHourly = /\/(h|hr|hour|godz)/i.test(salaryText);
-  const isDaily = /\/(d|day|dzie[ńn]|dnia)/i.test(salaryText);
-
-  // Strip whitespace first, then remove unit words (tys., PLN, zł, etc.) and stray dots
-  // but keep digits, commas (decimal/thousands sep), and range separators (–-~)
-  const cleaned = salaryText
-    .replace(/\s/g, '')
-    .replace(/tys\.?/gi, 'tys')   // normalise "tys." → "tys" before word-strip
-    .replace(/[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '') // strip all letters (PLN, zł, tys, h, rok…)
-    .replace(/\./g, '');           // remove stray dots left after word-strip
-
-  function parsePolishNumber(str) {
-    const parts = str.split(',');
-    if (parts.length === 1) return parseFloat(parts[0]);
-    if (parts[parts.length - 1].length === 3 && parts.length <= 3) {
-      return parseFloat(parts.join(''));
-    }
-    return parseFloat(parts.join('.'));
-  }
-
-  // --- Range match (two numbers separated by –, -, or ~) ---
-  const rangeMatch = cleaned.match(/([\d,]+)[–\-~]([\d,]+)/);
-  if (rangeMatch) {
-    let min = parsePolishNumber(rangeMatch[1]);
-    let max = parsePolishNumber(rangeMatch[2]);
-
-    if (hasTys) {
-      min = Math.round(min * 1000);
-      max = Math.round(max * 1000);
-    } else {
-      min = Math.round(min);
-      max = Math.round(max);
-    }
-
-    if (isHourly || (min < 500 && max < 500)) {
-      min = Math.round(min * 168);
-      max = Math.round(max * 168);
-    }
-    if (isDaily) { min = Math.round(min * 21); max = Math.round(max * 21); }
-    if (isAnnual) { min = Math.round(min / 12); max = Math.round(max / 12); }
-    return { min, max };
-  }
-
-  // --- Single-value match ---
-  const singleMatch = cleaned.match(/([\d,]+)/);
-  if (singleMatch) {
-    let val = parsePolishNumber(singleMatch[1]);
-    if (hasTys) val *= 1000;
-    val = Math.round(val);
-    if (isHourly || val < 500) val = Math.round(val * 168);
-    if (isDaily) val = Math.round(val * 21);
-    if (isAnnual) val = Math.round(val / 12);
-
-    const isDo = /\bdo\b/i.test(salaryText);
-    const isOd = /\bod\b/i.test(salaryText);
-    if (isDo) return { min: null, max: val };
-    if (isOd) return { min: val, max: null };
-    return { min: val, max: val };
-  }
-
-  return { min: null, max: null };
-}
+// Re-export as parseSalary for backwards compatibility
+const parseSalary = parseSalaryText;
 
 export async function scrape(config = {}) {
   const results = [];
@@ -167,10 +103,12 @@ export async function scrape(config = {}) {
             if (!aiMatch && !isBroadQuery) continue;
             if (results.some(r => r.groupId === offer.groupId)) continue;
 
-            const salaryText = offer.salaryDisplayText
+            const salaryText = String(
+              offer.salaryDisplayText
               || offer.offers?.find(o => o.salaryDisplayText)?.salaryDisplayText
               || offer.offers?.find(o => o.salary)?.salary
-              || '';
+              || ''
+            );
             const salary = parseSalary(salaryText);
             const offerUrl = offer.offers?.[0]?.offerAbsoluteUri || '';
             const workplace = offer.offers?.[0]?.displayWorkplace || 'Warsaw';
