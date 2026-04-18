@@ -1,0 +1,51 @@
+{
+  "job": "TalkieAI_ConversationalSpec",
+  "roleType": "support",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "ai", "conversational ai", "english", "support", "client-facing",
+    "operations", "communication", "us market", "customer", "technical",
+    "onboarding", "documentation", "automation", "llm", "prompt"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Conversational AI Specialist · English C2 · Technical Support",
+    "pl": "Conversational AI Specialist · Angielski C2 · Wsparcie Techniczne"
+  },
+  "summary": {
+    "en": [
+      "English C2 technical support professional with hands-on AI tooling experience — built a multi-agent conversational pipeline using Anthropic Claude SDK for automated CV generation.",
+      "2 years banking and tech support serving English-speaking clients via phone, email, and chat with strong documentation and onboarding track record."
+    ],
+    "pl": [
+      "Anglojęzyczny (C2) specjalista wsparcia technicznego z praktycznym doświadczeniem w narzędziach AI — zbudowałem wieloagentowy potok konwersacyjny z użyciem Anthropic Claude SDK.",
+      "2 lata w sektorze bankowym i tech support obsługując anglojęzycznych klientów przez telefon, e-mail i chat z doświadczeniem w dokumentacji i onboardingu."
+    ]
+  },
+  "skills": {
+    "en": {
+      "AI & Communication": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "Conversational AI"],
+      "Support & Operations": ["Technical Support", "Client Onboarding", "Documentation", "Jira", "Helix"],
+      "Systems": ["Microsoft 365", "Active Directory", "REST APIs", "JavaScript", "Node.js"]
+    },
+    "pl": {
+      "AI i Komunikacja": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Conversational AI"],
+      "Wsparcie i Operacje": ["Wsparcie Techniczne", "Onboarding klientów", "Dokumentacja", "Jira", "Helix"],
+      "Systemy": ["Microsoft 365", "Active Directory", "REST APIs", "JavaScript", "Node.js"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

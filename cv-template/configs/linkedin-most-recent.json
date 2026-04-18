@@ -1,0 +1,51 @@
+{
+  "job": "ADP_DataScientist",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "data science", "python", "sql", "machine learning", "analytics",
+    "ai", "automation", "problem solving", "development", "statistics",
+    "data analysis", "modeling", "reporting", "backend", "algorithms"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior Data Scientist · Python · AI & Automation Projects",
+    "pl": "Junior Data Scientist · Python · Projekty AI i Automatyzacji"
+  },
+  "summary": {
+    "en": [
+      "Built 2 data applications: an 8-portal job aggregator with AI match scoring algorithms and deduplication, and a 46-property management app with SQLite data modeling — using Python, Node.js, and Anthropic SDK.",
+      "IT support background with structured data analysis, pattern recognition from 1000+ incidents, and systematic research methodology from 2 years full-time independent study."
+    ],
+    "pl": [
+      "Zbudowałem 2 aplikacje danych: agregator ofert pracy z 8 portali z algorytmami oceny dopasowania AI i deduplikacją oraz aplikację do zarządzania 46 nieruchomościami z modelowaniem danych SQLite.",
+      "Doświadczenie IT support ze strukturalną analizą danych, rozpoznawaniem wzorców z 1000+ incydentów i metodologią systematycznych badań z 2 lat intensywnej nauki własnej."
+    ]
+  },
+  "skills": {
+    "en": {
+      "Data & AI": ["Python", "SQL", "SQLite", "Anthropic SDK", "Machine Learning (Learning)"],
+      "Programming": ["JavaScript", "Node.js", "REST APIs", "Prompt Engineering", "Automation"],
+      "Tools": ["Git", "AWS", "Jira", "Claude Code", "Docker (familiar)"]
+    },
+    "pl": {
+      "Dane i AI": ["Python", "SQL", "SQLite", "Anthropic SDK", "Machine Learning (nauka)"],
+      "Programowanie": ["JavaScript", "Node.js", "REST APIs", "Prompt Engineering", "Automatyzacja"],
+      "Narzędzia": ["Git", "AWS", "Jira", "Claude Code", "Docker (znajomość)"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

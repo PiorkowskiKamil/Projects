@@ -1,0 +1,51 @@
+{
+  "job": "COMARCH_QA",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "automation", "testing", "qa", "test cases", "python", "git",
+    "selenium", "english", "ci/cd", "defect", "regression", "test automation",
+    "quality", "debugging", "scripts"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior QA / Test Automation Engineer · Python · Node.js",
+    "pl": "Junior QA / Test Automation Engineer · Python · Node.js"
+  },
+  "summary": {
+    "en": [
+      "Built 2 applications including an 8-portal job aggregator with automated testing of scraper logic and a 46-property management app — using Node.js, Python, and Puppeteer.",
+      "IT support background with hands-on test design, defect triage, and structured debugging across complex technical environments."
+    ],
+    "pl": [
+      "Zbudowałem 2 aplikacje, w tym agregator ofert pracy z 8 portali z testowaniem logiki scraperów oraz aplikację do zarządzania 46 nieruchomościami — w Node.js, Python i Puppeteer.",
+      "Doświadczenie w IT support z praktycznym projektowaniem testów, triaższem defektów i strukturalnym debugowaniem w złożonych środowiskach technicznych."
+    ]
+  },
+  "skills": {
+    "en": {
+      "Testing & QA": ["Test Case Design", "Regression Testing", "Puppeteer", "Debugging", "Defect Triage"],
+      "Programming": ["JavaScript", "Node.js", "Python", "SQL", "PHP"],
+      "Tools & Systems": ["Git", "Jira", "Helix", "REST APIs", "AWS"]
+    },
+    "pl": {
+      "Testowanie i QA": ["Projektowanie przypadków testowych", "Testy regresji", "Puppeteer", "Debugowanie", "Triasz defektów"],
+      "Programowanie": ["JavaScript", "Node.js", "Python", "SQL", "PHP"],
+      "Narzędzia i systemy": ["Git", "Jira", "Helix", "REST APIs", "AWS"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

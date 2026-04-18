@@ -42,6 +42,7 @@ import {
   addSSEClient, processApprovedJobs, isProcessing,
   registerApplier
 } from './appliers/orchestrator.js';
+import { fetchPage } from './scrapers/firecrawl-client.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -662,15 +663,22 @@ app.get('/api/job-description', async (req, res) => {
     }
 
     // Pracuj.pl: extract structured sections from __NEXT_DATA__
-    // Uses curl because Cloudflare blocks Node.js fetch via TLS fingerprinting
+    // Uses Firecrawl (Playwright-based) because Cloudflare blocks curl/Node.js fetch via TLS fingerprinting
     if (url.includes('pracuj.pl/praca/')) {
+      let html = null;
       try {
-        const { stdout: html } = await execFileAsync('curl', [
-          '-s', '-L', '-H', `User-Agent: ${UA}`, url
-        ], { timeout: 15000, maxBuffer: 2 * 1024 * 1024 });
+        html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
+      } catch (err) {
+        console.error('[api] Pracuj.pl Firecrawl fetch failed:', err.message);
+      }
+      if (!html) {
+        console.warn(`[api] Pracuj.pl: empty response from Firecrawl for ${url}`);
+      } else {
         const $ = cheerio.load(html);
         const nextData = $('#__NEXT_DATA__');
-        if (nextData.length) {
+        if (!nextData.length) {
+          console.warn(`[api] Pracuj.pl: no __NEXT_DATA__ in response for ${url}`);
+        } else {
           try {
             const nd = JSON.parse(nextData.html());
             const offer = nd.props?.pageProps?.dehydratedState?.queries?.[0]?.state?.data;
@@ -687,7 +695,13 @@ app.get('/api/job-description', async (req, res) => {
                 if (parsed.min || parsed.max) pracujSalary = parsed;
               }
 
-              if (offer.sections) {
+              if (!offer.sections) {
+                console.warn(`[api] Pracuj.pl: no sections in __NEXT_DATA__ for ${url}`);
+                // No sections but maybe salary
+                if (pracujSalary) {
+                  return { description: '', source: 'next-data', salary: pracujSalary };
+                }
+              } else {
                 let desc = '';
                 for (const section of offer.sections) {
                   if (section.title) desc += `<h3>${section.title}</h3>`;
@@ -711,21 +725,17 @@ app.get('/api/job-description', async (req, res) => {
                     if (subItems.length) desc += '<ul>' + subItems.map(it => `<li>${typeof it === 'string' ? it : it.name || ''}</li>`).join('') + '</ul>';
                   }
                 }
-                if (desc.length > 100) {
+                if (desc.length <= 100) {
+                  console.warn(`[api] Pracuj.pl: description too short (${desc.length} chars) for ${url}`);
+                } else {
                   const resp = { description: desc, source: 'next-data' };
                   if (pracujSalary) resp.salary = pracujSalary;
                   return resp;
                 }
               }
-              // No sections but maybe salary
-              if (pracujSalary) {
-                return { description: '', source: 'next-data', salary: pracujSalary };
-              }
             }
           } catch { /* ignore parse errors */ }
         }
-      } catch (err) {
-        console.error('[api] Pracuj.pl curl fetch failed:', err.message);
       }
     }
 

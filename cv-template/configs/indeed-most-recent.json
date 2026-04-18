@@ -1,0 +1,51 @@
+{
+  "job": "7N_AIEngineer",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "ai", "llm", "genai", "machine learning", "python", "prompt engineering",
+    "nlp", "claude", "automation", "embeddings", "generative ai",
+    "anthropic", "backend", "api", "fullstack"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior AI Engineer · LLM Integration · Anthropic Claude SDK",
+    "pl": "Junior AI Engineer · Integracja LLM · Anthropic Claude SDK"
+  },
+  "summary": {
+    "en": [
+      "Built a multi-agent Large Language Model (LLM) pipeline — generator, critic, editor loop via Anthropic Claude SDK — inside an 8-portal job aggregator with AI match scoring and GenAI CV generation.",
+      "Daily Claude Code practitioner with hands-on prompt engineering, LLM output evaluation, and generative AI workflow automation in Node.js and Python."
+    ],
+    "pl": [
+      "Zbudowałem wieloagentowy potok LLM — pętla generator, krytyk, edytor przez Anthropic Claude SDK — w 8-portalowym agregatorze ofert pracy z oceną dopasowania AI i generowaniem CV GenAI.",
+      "Codzienny użytkownik Claude Code z praktycznym doświadczeniem w prompt engineering, ocenie wyników LLM i automatyzacji workflow generatywnego AI w Node.js i Python."
+    ]
+  },
+  "skills": {
+    "en": {
+      "AI & LLM": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "GenAI Pipelines"],
+      "Programming": ["JavaScript", "Node.js", "Python", "REST APIs", "SQL"],
+      "Infrastructure": ["Git", "AWS", "Docker (familiar)", "Jira", "Automation"]
+    },
+    "pl": {
+      "AI i LLM": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Potoki GenAI"],
+      "Programowanie": ["JavaScript", "Node.js", "Python", "REST APIs", "SQL"],
+      "Infrastruktura": ["Git", "AWS", "Docker (znajomość)", "Jira", "Automatyzacja"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

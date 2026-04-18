@@ -15,6 +15,7 @@ import { readFileSync, writeFileSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { runPreflight } from './preflight.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, '..');
@@ -275,5 +276,26 @@ writeFileSync(htmlOut, html);
 console.log(`\nHTML written: ${htmlOut}`);
 execFileSync('node', [RENDER_SCRIPT, htmlOut, pdfOut]);
 console.log(`PDF written:  ${pdfOut}`);
-execFileSync('open', ['-a', 'Preview', pdfOut]);
-console.log('Opened in Preview.');
+
+const absoluteConfigPath = resolve(PROJECT_ROOT, configPath);
+const absolutePdfPath = pdfOut;
+const preflight = await runPreflight({ configPath: absoluteConfigPath, pdfPath: absolutePdfPath });
+if (preflight.status === 'fail') {
+  console.error('\n✗ PREFLIGHT FAILED — PDF was generated but failed quality checks:\n');
+  for (const issue of preflight.issues.filter(i => i.level === 'hard')) {
+    console.error(`  ✗ [${issue.rule}] ${issue.detail}`);
+  }
+  process.exit(1);
+} else if (preflight.status === 'warn') {
+  console.warn('\n⚠ PREFLIGHT WARNINGS:');
+  for (const w of preflight.issues.filter(i => i.level === 'warn')) {
+    console.warn(`  ⚠ [${w.rule}] ${w.detail}`);
+  }
+}
+
+if (preflight.status !== 'fail') {
+  execFileSync('open', ['-a', 'Preview', pdfOut]);
+  console.log('Opened in Preview.');
+} else {
+  console.error('PDF not opened — fix the issues above and regenerate.');
+}

@@ -699,6 +699,13 @@ tbody td {
   font-size: 14px;
 }
 
+.col-company a,
+.modal-header .company-name a {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
 .modal-meta {
   display: flex;
   flex-wrap: wrap;

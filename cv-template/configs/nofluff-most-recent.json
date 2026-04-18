@@ -1,0 +1,51 @@
+{
+  "job": "PKOFinat_SystemsAnalyst",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "ai", "machine learning", "uml", "bpmn", "jira", "confluence",
+    "sql", "analysis", "data modeling", "systems", "documentation",
+    "requirements", "business analyst", "process", "reporting"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior AI/ML Systems Analyst · Node.js · Anthropic SDK",
+    "pl": "Junior Analityk Systemowy AI/ML · Node.js · Anthropic SDK"
+  },
+  "summary": {
+    "en": [
+      "Built an 8-portal AI job aggregator with AI match scoring and a multi-agent pipeline, and a 46-property management app with SQLite data modeling — using Node.js and Anthropic SDK.",
+      "IT support background with Jira ticket management, technical documentation, and structured analysis of complex system incidents."
+    ],
+    "pl": [
+      "Zbudowałem agregator ofert pracy z 8 portali z oceną dopasowania AI i wieloagentowym potokiem oraz aplikację do zarządzania 46 nieruchomościami z modelowaniem danych SQLite.",
+      "Doświadczenie IT support z zarządzaniem zgłoszeniami w Jira, dokumentacją techniczną i strukturalną analizą złożonych incydentów systemowych."
+    ]
+  },
+  "skills": {
+    "en": {
+      "AI & Analysis": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "Data Modeling", "SQL"],
+      "Programming": ["JavaScript", "Node.js", "Python", "PHP", "SQLite"],
+      "Process & Tools": ["Jira", "Documentation", "REST APIs", "Git", "AWS"]
+    },
+    "pl": {
+      "AI i Analiza": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "Modelowanie danych", "SQL"],
+      "Programowanie": ["JavaScript", "Node.js", "Python", "PHP", "SQLite"],
+      "Procesy i narzędzia": ["Jira", "Dokumentacja", "REST APIs", "Git", "AWS"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

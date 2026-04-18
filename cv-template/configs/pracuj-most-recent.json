@@ -1,0 +1,51 @@
+{
+  "job": "WIOSNA_PHPDev",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "php", "ai", "automation", "workflow", "claude", "llm",
+    "prompt engineering", "javascript", "git", "fullstack",
+    "backend", "api", "team", "development", "ai-native"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior PHP / AI-Native Developer · Node.js · Claude SDK",
+    "pl": "Junior PHP / AI-Native Developer · Node.js · Claude SDK"
+  },
+  "summary": {
+    "en": [
+      "Built 2 full-stack applications using Node.js, PHP, and Anthropic Claude SDK — including an 8-portal job aggregator with AI-driven CV generation and workflow automation.",
+      "Daily Claude Code practitioner with hands-on prompt engineering and LLM integration targeting an AI-first development role."
+    ],
+    "pl": [
+      "Zbudowałem 2 pełnostackowe aplikacje w Node.js, PHP i Anthropic Claude SDK — w tym agregator ofert pracy z 8 portali z generowaniem CV przez AI i automatyzacją workflow.",
+      "Codzienny użytkownik Claude Code z praktycznym doświadczeniem w prompt engineering i integracji LLM w roli AI-first developer."
+    ]
+  },
+  "skills": {
+    "en": {
+      "AI & Tools": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "Workflow Automation"],
+      "Programming": ["JavaScript", "Node.js", "PHP", "Python", "SQL"],
+      "Infrastructure": ["Git", "AWS", "REST APIs", "Docker (familiar)", "Jira"]
+    },
+    "pl": {
+      "AI i Narzędzia": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Automatyzacja workflow"],
+      "Programowanie": ["JavaScript", "Node.js", "PHP", "Python", "SQL"],
+      "Infrastruktura": ["Git", "AWS", "REST APIs", "Docker (znajomość)", "Jira"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

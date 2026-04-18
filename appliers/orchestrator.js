@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { ApplyError, cleanupOldScreenshots } from './base.js';
 import { atomicWriteJsonSync } from '../lib/atomic-write.js';
 import { lockedWriteJson } from '../lib/file-lock.js';
+import { runPreflight } from '../cv-template/preflight.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, '..', 'data');
@@ -436,6 +437,39 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         emitSSE({ type: 'failed', jobId: item.jobId, portal: item.portal, error: errMsg });
         results.push({ jobId: item.jobId, status: 'failed', error: errMsg });
         continue;
+      }
+
+      // Preflight gate — run before any submission
+      if (item.cvPdfPath) {
+        const preflight = await runPreflight({
+          configPath: item.cvConfigPath || null,
+          pdfPath: item.cvPdfPath,
+          jobContext: {
+            id: item.jobId,
+            title: item.jobTitle,
+            company: item.jobCompany,
+            description: item.jobDescription || '',
+            jdKeywords: item.jdKeywords || []
+          }
+        });
+
+        if (preflight.status === 'fail') {
+          console.error(`[orchestrator] Preflight blocked send for job ${item.jobId}`, { issues: preflight.issues });
+          await updateQueueItemLocked(item.jobId, { state: 'preflight_failed', error: 'preflight_failed', preflightIssues: preflight.issues });
+          emitSSE({ type: 'preflight_failed', jobId: item.jobId, portal: item.portal, issues: preflight.issues });
+          results.push({ jobId: item.jobId, status: 'preflight_failed', issues: preflight.issues });
+          appendToLog({
+            jobId: item.jobId, portal: item.portal,
+            jobTitle: item.jobTitle, company: item.jobCompany,
+            appliedAt: new Date().toISOString(),
+            result: 'preflight_failed', method: 'auto-apply', error: 'preflight_failed'
+          });
+          continue;
+        }
+
+        if (preflight.status === 'warn') {
+          console.warn(`[orchestrator] Preflight warnings for job ${item.jobId} — shipping anyway`, { warnings: preflight.issues });
+        }
       }
 
       // Apply!

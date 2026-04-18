@@ -1,0 +1,51 @@
+{
+  "job": "ERGO_DataEngineer",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "python", "sql", "data engineering", "etl", "tableau", "process mining",
+    "data pipeline", "analytics", "automation", "database",
+    "data processing", "reporting", "git", "backend", "analysis"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior Data Engineer · Python · SQL · Automation",
+    "pl": "Junior Data Engineer · Python · SQL · Automatyzacja"
+  },
+  "summary": {
+    "en": [
+      "Built 2 data-driven applications: an 8-portal job aggregator with ETL pipeline, deduplication, and AI scoring, and a 46-property management app with SQLite data modeling.",
+      "IT support background with structured data handling, Jira ticket analytics, and systematic analysis of recurring incident patterns."
+    ],
+    "pl": [
+      "Zbudowałem 2 aplikacje oparte na danych: agregator ofert pracy z 8 portali z potokiem ETL, deduplikacją i oceną AI oraz aplikację zarządzania 46 nieruchomościami z modelowaniem danych SQLite.",
+      "Doświadczenie IT support z obsługą ustrukturyzowanych danych, analizą zgłoszeń w Jira i systematyczną analizą powtarzających się wzorców incydentów."
+    ]
+  },
+  "skills": {
+    "en": {
+      "Data & Engineering": ["Python", "SQL", "SQLite", "ETL Pipelines", "Data Modeling"],
+      "Programming": ["JavaScript", "Node.js", "REST APIs", "Automation", "Puppeteer"],
+      "Tools": ["Git", "AWS", "Jira", "Docker (familiar)", "Claude Code"]
+    },
+    "pl": {
+      "Dane i inżynieria": ["Python", "SQL", "SQLite", "Potoki ETL", "Modelowanie danych"],
+      "Programowanie": ["JavaScript", "Node.js", "REST APIs", "Automatyzacja", "Puppeteer"],
+      "Narzędzia": ["Git", "AWS", "Jira", "Docker (znajomość)", "Claude Code"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}
