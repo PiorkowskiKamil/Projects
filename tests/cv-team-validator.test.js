@@ -8,7 +8,8 @@ Focused on ML pipelines and data tooling.
 WORK EXPERIENCE
 MACHINE LEARNING ENGINEER | Acme Corp | 2022–2024
 - Built a feature pipeline reducing latency by 40%.
-- Trained classification models on 50k sample dataset.`;
+- Trained classification models on 50k sample dataset.
+- Deployed monitoring dashboards used by 5 engineers.`;
 
 test('passes a clean CV', () => {
   const r = validateCV(CLEAN_CV);
@@ -16,7 +17,7 @@ test('passes a clean CV', () => {
   expect(r.violations).toHaveLength(0);
 });
 
-test('detects bullet exceeding 25 words', () => {
+test('detects bullet exceeding 15 words', () => {
   const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.',
     '- Built a very complex distributed feature pipeline system architecture that significantly reduced end-to-end request processing latency by forty percent across all production infrastructure environments and services.');
   const r = validateCV(cv);
@@ -24,10 +25,31 @@ test('detects bullet exceeding 25 words', () => {
   expect(r.violations.some(v => v.rule === 'bullet_word_count')).toBe(true);
 });
 
-test('detects more than 2 bullets per role', () => {
-  const cv = CLEAN_CV + '\n- Added a third bullet which violates the rule.';
+test('detects fewer than 3 bullets per role', () => {
+  // Remove the third bullet so the role only has 2
+  const cv = CLEAN_CV.replace('\n- Deployed monitoring dashboards used by 5 engineers.', '');
   const r = validateCV(cv);
   expect(r.violations.some(v => v.rule === 'bullets_per_role')).toBe(true);
+});
+
+test('passes role with exactly 3 bullets (boundary)', () => {
+  const r = validateCV(CLEAN_CV);
+  expect(r.violations.some(v => v.rule === 'bullets_per_role')).toBe(false);
+});
+
+test('passes bullet with exactly 15 words (boundary)', () => {
+  // 15 words after the leading "- "
+  const bullet15 = '- One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen';
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.', bullet15);
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'bullet_word_count')).toBe(false);
+});
+
+test('fails bullet with 16 words', () => {
+  const bullet16 = '- One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen';
+  const cv = CLEAN_CV.replace('- Built a feature pipeline reducing latency by 40%.', bullet16);
+  const r = validateCV(cv);
+  expect(r.violations.some(v => v.rule === 'bullet_word_count')).toBe(true);
 });
 
 test('detects summary not exactly 2 lines', () => {

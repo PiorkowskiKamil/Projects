@@ -62,12 +62,12 @@ export function validateCV(cvText) {
     // Detect role headers (ALL-CAPS line with | or — separators, or all-caps words)
     if (/^[A-Z][A-Z\s\/\-]+(\s*\||\s*—|\s*at\s)/.test(trimmed)) {
       // Close previous role
-      if (currentRole && roleBulletCount > 2) {
+      if (currentRole && roleBulletCount < 3) {
         violations.push({
           rule: 'bullets_per_role',
           location: currentRole,
-          detail: `Found ${roleBulletCount} bullets, max is 2`,
-          fix: 'Remove the weakest bullets, keep only the top 2 achievements.'
+          detail: `Found ${roleBulletCount} bullets, min is 3`,
+          fix: 'Add more bullets — each role must have at least 3 distinct achievements.'
         });
       }
       currentRole = trimmed;
@@ -79,12 +79,12 @@ export function validateCV(cvText) {
     if (trimmed.startsWith('- ') && currentRole) {
       roleBulletCount++;
       const words = trimmed.replace(/^-\s*/, '').split(/\s+/).filter(Boolean);
-      if (words.length > 25) {
+      if (words.length > 15) {
         violations.push({
           rule: 'bullet_word_count',
           location: `Line ${i + 1}: "${trimmed.slice(0, 60)}..."`,
-          detail: `${words.length} words (max 25)`,
-          fix: 'Shorten to ≤25 words by cutting filler and keeping only outcome + method.'
+          detail: `${words.length} words (max 15)`,
+          fix: 'Shorten to ≤15 words by cutting filler and keeping only outcome + method.'
         });
       }
     }
@@ -124,12 +124,12 @@ export function validateCV(cvText) {
   }
 
   // Close last role if needed
-  if (currentRole && roleBulletCount > 2) {
+  if (currentRole && roleBulletCount < 3) {
     violations.push({
       rule: 'bullets_per_role',
       location: currentRole,
-      detail: `Found ${roleBulletCount} bullets, max is 2`,
-      fix: 'Remove the weakest bullets, keep only the top 2 achievements.'
+      detail: `Found ${roleBulletCount} bullets, min is 3`,
+      fix: 'Add more bullets — each role must have at least 3 distinct achievements.'
     });
   }
 

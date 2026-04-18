@@ -12,7 +12,7 @@ Category definitions:
 - contentQuality: Is writing evidence-led, concise, outcome-oriented? No fluff, no duty descriptions, no generic wording? Does Summary Line 1 contain a unique, specific detail?
 - calibration: Are claims honest? No inflation, no forbidden inferences? Headline matches actual evidence? Watch for "production-grade", "agentic", "senior" without evidence.
 - atsCoverage: Are top JD keywords placed naturally across headline/summary/skills/bullets? Check action-oriented terms like "code review", "design review", "best practices" — not just tech stack.
-- ruleCompliance: Max 2 bullets per role (count them), each bullet max 15 words (count them), 2-line summary, projects before experience for career changers, 1 page.
+- ruleCompliance: Max 8 bullets per role or project (count them), each bullet max 15 words (count them), 2-line summary, projects before experience for career changers, 1 page.
 
 Scoring guide:
 - 1-2: Fundamentally broken — missing sections, fabricated content, or completely wrong positioning

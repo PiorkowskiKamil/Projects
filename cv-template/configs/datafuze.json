@@ -1,0 +1,51 @@
+{
+  "job": "DataFuze",
+  "roleType": "engineering",
+
+  "selectionMode": "auto",
+  "threshold": 50,
+  "minBulletsPerRole": 3,
+  "maxBulletsPerRole": 5,
+  "minBulletsPerProject": 3,
+  "maxBulletsPerProject": 5,
+
+  "jdKeywords": [
+    "python", "sql", "ai", "git", "docker", "llm", "prompt engineering",
+    "claude code", "fullstack", "database", "analytical", "problem solving",
+    "agile", "code review", "github", "automation", "projects"
+  ],
+
+  "roles": ["nordea-it-service-desk", "databroker"],
+  "projects": ["ai-job-hunter", "open-mind-property"],
+
+  "headline": {
+    "en": "Junior Fullstack Developer · Node.js · Claude SDK",
+    "pl": "Junior Fullstack Developer · Node.js · Claude SDK"
+  },
+  "summary": {
+    "en": [
+      "Built 2 full-stack applications — an 8-portal AI job aggregator with a multi-agent CV pipeline and a 46-property management app — using Node.js, vanilla JS, SQLite, and Anthropic Claude SDK.",
+      "IT student and daily Claude Code practitioner targeting a fullstack role where LLM integration, prompt engineering, and rapid delivery matter."
+    ],
+    "pl": [
+      "Zbudowałem 2 pełnostackowe aplikacje — agregator ofert pracy z 8 portali z wieloagentowym potokiem CV oraz aplikację do zarządzania 46 nieruchomościami — w Node.js, vanilla JS, SQLite i Anthropic Claude SDK.",
+      "Student informatyki i codzienny użytkownik Claude Code szukający roli fullstack, gdzie integracja LLM, prompt engineering i szybkość dostarczania mają znaczenie."
+    ]
+  },
+  "skills": {
+    "en": {
+      "AI & Tools": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs"],
+      "Programming": ["JavaScript", "Node.js", "Python", "React", "SQL", "PHP"],
+      "Infrastructure": ["AWS", "Git", "Docker (familiar)", "REST APIs", "Jira"]
+    },
+    "pl": {
+      "AI i Narzędzia": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM"],
+      "Programowanie": ["JavaScript", "Node.js", "Python", "React", "SQL", "PHP"],
+      "Infrastruktura": ["AWS", "Git", "Docker (znajomość)", "REST APIs", "Jira"]
+    }
+  },
+  "gap": {
+    "en": "2023–2025 · Full-time independent study: technical analysis, strategy backtesting, and systematic research",
+    "pl": "2023–2025 · Samodzielna nauka w pełnym wymiarze: analiza techniczna, backtesting strategii i systematyczne badania"
+  }
+}

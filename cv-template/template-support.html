@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+html{background:linear-gradient(to right,#fafaf9 0%,#fafaf9 62.5%,#f0f0ee 62.5%,#f0f0ee 100%);-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+body{font-family:'Barlow',sans-serif;font-size:10.5px;color:#1a1a1a;background:transparent;-webkit-print-color-adjust:exact;print-color-adjust:exact;width:210mm;min-height:297mm;padding:0;line-height:1.5;}
+.header{background:#1a1a1a;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:10mm 16mm 9mm;margin-bottom:16px;}
+.header-left h1{font-family:'Barlow Condensed',sans-serif;font-size:28px;font-weight:800;letter-spacing:3px;text-transform:uppercase;color:#f5f4f2;}
+.header-left .role{font-size:10px;color:#a8a6a3;margin-top:4px;letter-spacing:1.8px;text-transform:uppercase;line-height:1.6;}
+.contact-row{font-size:9px;color:#8a8785;margin-top:7px;font-weight:500;letter-spacing:0.2px;line-height:1.6;}
+.body{padding:0 16mm 14mm;}
+.body{display:grid;grid-template-columns:63% 34%;gap:0 3%;}
+.section{margin-bottom:16px;}.sidebar .section{margin-bottom:12px;}
+.sidebar{min-width:0;padding:0 10px;line-height:1.4;}
+.section-title{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1.6px;color:#1a1a1a;border-bottom:1.5px solid #1a1a1a;padding-bottom:4px;margin-bottom:10px;}
+.entry{margin-bottom:12px;page-break-inside:avoid;}
+.project-entry{background:#f5f3f1;border-radius:2px;padding:6px 8px;margin-bottom:10px;}
+.entry-header{display:flex;justify-content:space-between;align-items:baseline;}
+.entry-title{font-weight:600;font-size:11px;}
+.entry-date{font-size:9px;color:#6b6866;white-space:nowrap;margin-left:8px;flex-shrink:0;font-variant-numeric:tabular-nums;}
+.entry-company{font-size:10px;color:#5a5754;margin-bottom:3px;}
+.entry ul{padding-left:12px;margin-top:3px;}
+.entry ul li{font-size:9px;margin-bottom:3px;color:#242220;line-height:1.55;}
+.skills-applied{display:flex;flex-wrap:wrap;gap:3px;margin:3px 0 5px;}
+.skills-applied-label{font-size:8px;font-weight:500;color:#8a8785;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:2px;}
+.applied-tag{background:#e8e6e4;padding:2px 6px;font-size:8px;color:#353230;font-weight:500;}
+.gap-entry{margin-bottom:8px;padding:4px 8px;background:#edebe9;border-radius:2px;}
+.gap-entry p{font-size:9px;color:#6b6866;font-style:italic;}
+.skill-group{margin-bottom:7px;}
+.skill-group-label{font-size:8.5px;font-weight:600;color:#1a1a1a;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px;}
+.skill-list{display:flex;flex-direction:column;gap:3px;}
+.skill-tag{font-size:9px;color:#353230;padding:0;}
+.lang-row{display:flex;justify-content:space-between;font-size:10px;margin-bottom:3px;}
+.lang-level{color:#5a5754;font-size:9px;}
+.edu-entry{margin-bottom:6px;page-break-inside:avoid;}
+.edu-degree{font-weight:700;font-size:10px;}
+.edu-school{font-size:9px;color:#5a5754;}
+.edu-date{font-size:9px;color:#787573;}
+.profile-text{font-size:10px;color:#353230;line-height:1.6;}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <h1><!-- ZONE:name --></h1>
+    <div class="role"><!-- ZONE:headline --></div>
+    <div class="contact-row"><!-- ZONE:contact --></div>
+  </div>
+</div>
+
+<div class="body">
+<div class="main">
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:profile --></div>
+    <p class="profile-text"><!-- ZONE:profile --></p>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:experience --></div>
+    <!-- ZONE:experience -->
+  </div>
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:projects --></div>
+    <!-- ZONE:projects -->
+  </div>
+
+</div>
+<div class="sidebar">
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:skills --></div>
+    <!-- ZONE:skills -->
+  </div>
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:education --></div>
+    <!-- ZONE:education -->
+  </div>
+
+  <div class="section">
+    <div class="section-title"><!-- ZONE:label:languages --></div>
+    <!-- ZONE:languages -->
+  </div>
+
+</div>
+</div>
+
+</body>
+</html>
