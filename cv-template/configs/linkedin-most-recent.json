@@ -1,23 +1,41 @@
 {
   "job": "ADP_DataScientist",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "data science", "python", "sql", "machine learning", "analytics",
-    "ai", "automation", "problem solving", "development", "statistics",
-    "data analysis", "modeling", "reporting", "backend", "algorithms"
+    "data science",
+    "python",
+    "sql",
+    "machine learning",
+    "analytics",
+    "ai",
+    "automation",
+    "problem solving",
+    "development",
+    "statistics",
+    "data analysis",
+    "modeling",
+    "reporting",
+    "backend",
+    "algorithms",
+    "kpi",
+    "performance",
+    "logs",
+    "debugging"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior Data Scientist · Python · AI & Automation Projects",
     "pl": "Junior Data Scientist · Python · Projekty AI i Automatyzacji"
@@ -34,14 +52,50 @@
   },
   "skills": {
     "en": {
-      "Data & AI": ["Python", "SQL", "SQLite", "Anthropic SDK", "Machine Learning (Learning)"],
-      "Programming": ["JavaScript", "Node.js", "REST APIs", "Prompt Engineering", "Automation"],
-      "Tools": ["Git", "AWS", "Jira", "Claude Code", "Docker (familiar)"]
+      "Data & AI": [
+        "Python",
+        "SQL",
+        "SQLite",
+        "Anthropic SDK",
+        "Machine Learning (Learning)"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "REST APIs",
+        "Prompt Engineering",
+        "Automation"
+      ],
+      "Tools": [
+        "Git",
+        "AWS",
+        "Jira",
+        "Claude Code",
+        "Docker (familiar)"
+      ]
     },
     "pl": {
-      "Dane i AI": ["Python", "SQL", "SQLite", "Anthropic SDK", "Machine Learning (nauka)"],
-      "Programowanie": ["JavaScript", "Node.js", "REST APIs", "Prompt Engineering", "Automatyzacja"],
-      "Narzędzia": ["Git", "AWS", "Jira", "Claude Code", "Docker (znajomość)"]
+      "Dane i AI": [
+        "Python",
+        "SQL",
+        "SQLite",
+        "Anthropic SDK",
+        "Machine Learning (nauka)"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "REST APIs",
+        "Prompt Engineering",
+        "Automatyzacja"
+      ],
+      "Narzędzia": [
+        "Git",
+        "AWS",
+        "Jira",
+        "Claude Code",
+        "Docker (znajomość)"
+      ]
     }
   },
   "gap": {

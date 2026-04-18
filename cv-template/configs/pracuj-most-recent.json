@@ -1,23 +1,40 @@
 {
   "job": "WIOSNA_PHPDev",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "php", "ai", "automation", "workflow", "claude", "llm",
-    "prompt engineering", "javascript", "git", "fullstack",
-    "backend", "api", "team", "development", "ai-native"
+    "php",
+    "ai",
+    "automation",
+    "workflow",
+    "claude",
+    "llm",
+    "prompt engineering",
+    "javascript",
+    "git",
+    "fullstack",
+    "backend",
+    "api",
+    "team",
+    "development",
+    "ai-native",
+    "consulting",
+    "debugging",
+    "logs"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior PHP / AI-Native Developer · Node.js · Claude SDK",
     "pl": "Junior PHP / AI-Native Developer · Node.js · Claude SDK"
@@ -34,14 +51,50 @@
   },
   "skills": {
     "en": {
-      "AI & Tools": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "Workflow Automation"],
-      "Programming": ["JavaScript", "Node.js", "PHP", "Python", "SQL"],
-      "Infrastructure": ["Git", "AWS", "REST APIs", "Docker (familiar)", "Jira"]
+      "AI & Tools": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLMs",
+        "Workflow Automation"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "PHP",
+        "Python",
+        "SQL"
+      ],
+      "Infrastructure": [
+        "Git",
+        "AWS",
+        "REST APIs",
+        "Docker (familiar)",
+        "Jira"
+      ]
     },
     "pl": {
-      "AI i Narzędzia": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Automatyzacja workflow"],
-      "Programowanie": ["JavaScript", "Node.js", "PHP", "Python", "SQL"],
-      "Infrastruktura": ["Git", "AWS", "REST APIs", "Docker (znajomość)", "Jira"]
+      "AI i Narzędzia": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLM",
+        "Automatyzacja workflow"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "PHP",
+        "Python",
+        "SQL"
+      ],
+      "Infrastruktura": [
+        "Git",
+        "AWS",
+        "REST APIs",
+        "Docker (znajomość)",
+        "Jira"
+      ]
     }
   },
   "gap": {

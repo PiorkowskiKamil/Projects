@@ -1,23 +1,41 @@
 {
   "job": "7N_AIEngineer",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "ai", "llm", "genai", "machine learning", "python", "prompt engineering",
-    "nlp", "claude", "automation", "embeddings", "generative ai",
-    "anthropic", "backend", "api", "fullstack"
+    "ai",
+    "llm",
+    "genai",
+    "machine learning",
+    "python",
+    "prompt engineering",
+    "nlp",
+    "claude",
+    "automation",
+    "embeddings",
+    "generative ai",
+    "anthropic",
+    "backend",
+    "api",
+    "fullstack",
+    "kpi",
+    "performance",
+    "debugging",
+    "rpc"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior AI Engineer · LLM Integration · Anthropic Claude SDK",
     "pl": "Junior AI Engineer · Integracja LLM · Anthropic Claude SDK"
@@ -34,14 +52,50 @@
   },
   "skills": {
     "en": {
-      "AI & LLM": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "GenAI Pipelines"],
-      "Programming": ["JavaScript", "Node.js", "Python", "REST APIs", "SQL"],
-      "Infrastructure": ["Git", "AWS", "Docker (familiar)", "Jira", "Automation"]
+      "AI & LLM": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLMs",
+        "GenAI Pipelines"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "REST APIs",
+        "SQL"
+      ],
+      "Infrastructure": [
+        "Git",
+        "AWS",
+        "Docker (familiar)",
+        "Jira",
+        "Automation"
+      ]
     },
     "pl": {
-      "AI i LLM": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Potoki GenAI"],
-      "Programowanie": ["JavaScript", "Node.js", "Python", "REST APIs", "SQL"],
-      "Infrastruktura": ["Git", "AWS", "Docker (znajomość)", "Jira", "Automatyzacja"]
+      "AI i LLM": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLM",
+        "Potoki GenAI"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "REST APIs",
+        "SQL"
+      ],
+      "Infrastruktura": [
+        "Git",
+        "AWS",
+        "Docker (znajomość)",
+        "Jira",
+        "Automatyzacja"
+      ]
     }
   },
   "gap": {

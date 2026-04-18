@@ -1,23 +1,41 @@
 {
   "job": "COMARCH_QA",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "automation", "testing", "qa", "test cases", "python", "git",
-    "selenium", "english", "ci/cd", "defect", "regression", "test automation",
-    "quality", "debugging", "scripts"
+    "automation",
+    "testing",
+    "qa",
+    "test cases",
+    "python",
+    "git",
+    "selenium",
+    "english",
+    "ci/cd",
+    "defect",
+    "regression",
+    "test automation",
+    "quality",
+    "debugging",
+    "scripts",
+    "kpi",
+    "performance",
+    "logs",
+    "jira"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior QA / Test Automation Engineer · Python · Node.js",
     "pl": "Junior QA / Test Automation Engineer · Python · Node.js"
@@ -34,14 +52,50 @@
   },
   "skills": {
     "en": {
-      "Testing & QA": ["Test Case Design", "Regression Testing", "Puppeteer", "Debugging", "Defect Triage"],
-      "Programming": ["JavaScript", "Node.js", "Python", "SQL", "PHP"],
-      "Tools & Systems": ["Git", "Jira", "Helix", "REST APIs", "AWS"]
+      "Testing & QA": [
+        "Test Case Design",
+        "Regression Testing",
+        "Puppeteer",
+        "Debugging",
+        "Defect Triage"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "SQL",
+        "PHP"
+      ],
+      "Tools & Systems": [
+        "Git",
+        "Jira",
+        "Helix",
+        "REST APIs",
+        "AWS"
+      ]
     },
     "pl": {
-      "Testowanie i QA": ["Projektowanie przypadków testowych", "Testy regresji", "Puppeteer", "Debugowanie", "Triasz defektów"],
-      "Programowanie": ["JavaScript", "Node.js", "Python", "SQL", "PHP"],
-      "Narzędzia i systemy": ["Git", "Jira", "Helix", "REST APIs", "AWS"]
+      "Testowanie i QA": [
+        "Projektowanie przypadków testowych",
+        "Testy regresji",
+        "Puppeteer",
+        "Debugowanie",
+        "Triasz defektów"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "SQL",
+        "PHP"
+      ],
+      "Narzędzia i systemy": [
+        "Git",
+        "Jira",
+        "Helix",
+        "REST APIs",
+        "AWS"
+      ]
     }
   },
   "gap": {

@@ -1,23 +1,40 @@
 {
   "job": "PKOFinat_SystemsAnalyst",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "ai", "machine learning", "uml", "bpmn", "jira", "confluence",
-    "sql", "analysis", "data modeling", "systems", "documentation",
-    "requirements", "business analyst", "process", "reporting"
+    "ai",
+    "machine learning",
+    "uml",
+    "bpmn",
+    "jira",
+    "confluence",
+    "sql",
+    "analysis",
+    "data modeling",
+    "systems",
+    "documentation",
+    "requirements",
+    "business analyst",
+    "process",
+    "reporting",
+    "sla",
+    "kibana",
+    "troubleshooting"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior AI/ML Systems Analyst · Node.js · Anthropic SDK",
     "pl": "Junior Analityk Systemowy AI/ML · Node.js · Anthropic SDK"
@@ -34,14 +51,50 @@
   },
   "skills": {
     "en": {
-      "AI & Analysis": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "Data Modeling", "SQL"],
-      "Programming": ["JavaScript", "Node.js", "Python", "PHP", "SQLite"],
-      "Process & Tools": ["Jira", "Documentation", "REST APIs", "Git", "AWS"]
+      "AI & Analysis": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "Data Modeling",
+        "SQL"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "PHP",
+        "SQLite"
+      ],
+      "Process & Tools": [
+        "Jira",
+        "Documentation",
+        "REST APIs",
+        "Git",
+        "AWS"
+      ]
     },
     "pl": {
-      "AI i Analiza": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "Modelowanie danych", "SQL"],
-      "Programowanie": ["JavaScript", "Node.js", "Python", "PHP", "SQLite"],
-      "Procesy i narzędzia": ["Jira", "Dokumentacja", "REST APIs", "Git", "AWS"]
+      "AI i Analiza": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "Modelowanie danych",
+        "SQL"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "Python",
+        "PHP",
+        "SQLite"
+      ],
+      "Procesy i narzędzia": [
+        "Jira",
+        "Dokumentacja",
+        "REST APIs",
+        "Git",
+        "AWS"
+      ]
     }
   },
   "gap": {

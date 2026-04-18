@@ -23,6 +23,7 @@ data/rate-limits.json
 data/apply-log.json
 data/captcha-log.json
 data/description-cache.json
+data/company-size-cache.json
 data/aq-check.json
 data/test-write.txt
 data/test-screenshots/

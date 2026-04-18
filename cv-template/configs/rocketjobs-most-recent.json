@@ -1,23 +1,41 @@
 {
   "job": "TalkieAI_ConversationalSpec",
   "roleType": "support",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "ai", "conversational ai", "english", "support", "client-facing",
-    "operations", "communication", "us market", "customer", "technical",
-    "onboarding", "documentation", "automation", "llm", "prompt"
+    "ai",
+    "conversational ai",
+    "english",
+    "support",
+    "client-facing",
+    "operations",
+    "communication",
+    "us market",
+    "customer",
+    "technical",
+    "onboarding",
+    "documentation",
+    "automation",
+    "llm",
+    "prompt",
+    "active-directory",
+    "mfa",
+    "troubleshooting",
+    "helix"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Conversational AI Specialist · English C2 · Technical Support",
     "pl": "Conversational AI Specialist · Angielski C2 · Wsparcie Techniczne"
@@ -34,14 +52,50 @@
   },
   "skills": {
     "en": {
-      "AI & Communication": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLMs", "Conversational AI"],
-      "Support & Operations": ["Technical Support", "Client Onboarding", "Documentation", "Jira", "Helix"],
-      "Systems": ["Microsoft 365", "Active Directory", "REST APIs", "JavaScript", "Node.js"]
+      "AI & Communication": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLMs",
+        "Conversational AI"
+      ],
+      "Support & Operations": [
+        "Technical Support",
+        "Client Onboarding",
+        "Documentation",
+        "Jira",
+        "Helix"
+      ],
+      "Systems": [
+        "Microsoft 365",
+        "Active Directory",
+        "REST APIs",
+        "JavaScript",
+        "Node.js"
+      ]
     },
     "pl": {
-      "AI i Komunikacja": ["Claude Code", "Prompt Engineering", "Anthropic SDK", "LLM", "Conversational AI"],
-      "Wsparcie i Operacje": ["Wsparcie Techniczne", "Onboarding klientów", "Dokumentacja", "Jira", "Helix"],
-      "Systemy": ["Microsoft 365", "Active Directory", "REST APIs", "JavaScript", "Node.js"]
+      "AI i Komunikacja": [
+        "Claude Code",
+        "Prompt Engineering",
+        "Anthropic SDK",
+        "LLM",
+        "Conversational AI"
+      ],
+      "Wsparcie i Operacje": [
+        "Wsparcie Techniczne",
+        "Onboarding klientów",
+        "Dokumentacja",
+        "Jira",
+        "Helix"
+      ],
+      "Systemy": [
+        "Microsoft 365",
+        "Active Directory",
+        "REST APIs",
+        "JavaScript",
+        "Node.js"
+      ]
     }
   },
   "gap": {

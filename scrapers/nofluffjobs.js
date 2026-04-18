@@ -57,7 +57,8 @@ async function fetchPostingDetail(postSlug) {
       description: parts.join(' ').slice(0, 500) || null,
       musts,
       nices,
-      expiresAt: detail.expiresAt || null
+      expiresAt: detail.expiresAt || null,
+      companySize: detail.company?.size || null
     };
   } catch {
     return null;
@@ -141,15 +142,19 @@ export async function scrape(config = {}) {
         const isWarsaw = cities.some(c => c.includes('warszawa') || c.includes('warsaw'));
         if (!isWarsaw && !isRemote) continue;
 
-        // Fetch detail page to populate description and get real expiry
+        // Fetch detail page to populate description and get real expiry.
+        // company.size is absent from the listing API (confirmed); only available in the detail endpoint.
+        // _nfjSizeRaw is therefore populated only for thin listings (no description).
         let fullDesc = descText;
         let detailExpiry = null;
+        let nfjSizeRaw = null;
         const postSlug = post.url || post.id;
         if (!descText && postSlug) {
           const detail = await fetchPostingDetail(postSlug);
           if (detail) {
             if (detail.description) fullDesc = detail.description;
             detailExpiry = detail.expiresAt;
+            nfjSizeRaw = detail.companySize || null;
             // Merge detail skills into the skill set
             const extraText = [...(detail.musts || []), ...(detail.nices || [])].join(' ');
             if (extraText) {
@@ -182,6 +187,7 @@ export async function scrape(config = {}) {
           description: fullDesc,
           url: `https://nofluffjobs.com/job/${postSlug}`,
           source: 'nofluffjobs',
+          _nfjSizeRaw: nfjSizeRaw,
           postedDate: (() => {
             const raw = post.posted || post.renewedAt;
             if (!raw) return new Date().toISOString();

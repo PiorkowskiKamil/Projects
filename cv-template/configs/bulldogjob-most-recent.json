@@ -1,23 +1,41 @@
 {
   "job": "ERGO_DataEngineer",
   "roleType": "engineering",
-
   "selectionMode": "auto",
   "threshold": 50,
   "minBulletsPerRole": 3,
   "maxBulletsPerRole": 5,
   "minBulletsPerProject": 3,
   "maxBulletsPerProject": 5,
-
   "jdKeywords": [
-    "python", "sql", "data engineering", "etl", "tableau", "process mining",
-    "data pipeline", "analytics", "automation", "database",
-    "data processing", "reporting", "git", "backend", "analysis"
+    "python",
+    "sql",
+    "data engineering",
+    "etl",
+    "tableau",
+    "process mining",
+    "data pipeline",
+    "analytics",
+    "automation",
+    "database",
+    "data processing",
+    "reporting",
+    "git",
+    "backend",
+    "analysis",
+    "kibana",
+    "kpi",
+    "logs",
+    "performance"
   ],
-
-  "roles": ["nordea-it-service-desk", "databroker"],
-  "projects": ["ai-job-hunter", "open-mind-property"],
-
+  "roles": [
+    "nordea-it-service-desk",
+    "databroker"
+  ],
+  "projects": [
+    "ai-job-hunter",
+    "open-mind-property"
+  ],
   "headline": {
     "en": "Junior Data Engineer · Python · SQL · Automation",
     "pl": "Junior Data Engineer · Python · SQL · Automatyzacja"
@@ -34,14 +52,50 @@
   },
   "skills": {
     "en": {
-      "Data & Engineering": ["Python", "SQL", "SQLite", "ETL Pipelines", "Data Modeling"],
-      "Programming": ["JavaScript", "Node.js", "REST APIs", "Automation", "Puppeteer"],
-      "Tools": ["Git", "AWS", "Jira", "Docker (familiar)", "Claude Code"]
+      "Data & Engineering": [
+        "Python",
+        "SQL",
+        "SQLite",
+        "ETL Pipelines",
+        "Data Modeling"
+      ],
+      "Programming": [
+        "JavaScript",
+        "Node.js",
+        "REST APIs",
+        "Automation",
+        "Puppeteer"
+      ],
+      "Tools": [
+        "Git",
+        "AWS",
+        "Jira",
+        "Docker (familiar)",
+        "Claude Code"
+      ]
     },
     "pl": {
-      "Dane i inżynieria": ["Python", "SQL", "SQLite", "Potoki ETL", "Modelowanie danych"],
-      "Programowanie": ["JavaScript", "Node.js", "REST APIs", "Automatyzacja", "Puppeteer"],
-      "Narzędzia": ["Git", "AWS", "Jira", "Docker (znajomość)", "Claude Code"]
+      "Dane i inżynieria": [
+        "Python",
+        "SQL",
+        "SQLite",
+        "Potoki ETL",
+        "Modelowanie danych"
+      ],
+      "Programowanie": [
+        "JavaScript",
+        "Node.js",
+        "REST APIs",
+        "Automatyzacja",
+        "Puppeteer"
+      ],
+      "Narzędzia": [
+        "Git",
+        "AWS",
+        "Jira",
+        "Docker (znajomość)",
+        "Claude Code"
+      ]
     }
   },
   "gap": {

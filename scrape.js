@@ -12,6 +12,7 @@ import { scrape as scrapeRocket } from './scrapers/rocketjobs.js';
 import { scrape as scrapeLinkedin } from './scrapers/linkedin.js';
 import { scrape as scrapeIndeed } from './scrapers/indeed.js';
 import { fetchRatings } from './scrapers/gowork.js';
+import { enrichCompanySize } from './lib/company-size.js';
 import { classifyJobs } from './scrapers/classifier.js';
 import { extractSkills } from './scrapers/extract-skills.js';
 import { scoreAllJobs } from './lib/scoring.js';
@@ -591,6 +592,13 @@ export async function runScrape(sourceFilter, config = {}) {
     }
   } catch (err) {
     console.error('[gowork] Rating fetch failed (non-blocking):', err.message);
+  }
+
+  // ── Company size enrichment (non-blocking) ─────────────────
+  try {
+    await enrichCompanySize(mergedJobs);
+  } catch (err) {
+    console.error('[company-size] Enrichment failed (non-blocking):', err.message);
   }
 
   // ── Server-side match scoring ──────────────────────────────
