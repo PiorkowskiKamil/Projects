@@ -225,6 +225,16 @@ function generateId(job, index) {
   return `${job.source}-${slug}-${index}`;
 }
 
+// ── Warsaw-only location guard (second layer after scraper-level filters) ──
+export function isWarsawOrRemote(job) {
+  const loc = (job.location || '').toLowerCase();
+  const type = (job.type || '').toLowerCase();
+  if (type === 'remote') return true;
+  if (loc.includes('remote')) return true;
+  if (loc.includes('warszaw') || loc.includes('warsaw')) return true;
+  return false;
+}
+
 // ── Main scrape function ──────────────────────────────────────
 export async function runScrape(sourceFilter, config = {}) {
   const scrapers = sourceFilter
@@ -328,16 +338,6 @@ export async function runScrape(sourceFilter, config = {}) {
     if (!job.url || typeof job.url !== 'string' || !job.url.startsWith('http')) return 'missing/invalid url';
     if (!job.source || typeof job.source !== 'string' || !job.source.trim()) return 'missing/empty source';
     return null;
-  }
-
-  // ── Warsaw-only location guard (second layer after scraper-level filters) ──
-  function isWarsawOrRemote(job) {
-    const loc = (job.location || '').toLowerCase();
-    const type = (job.type || '').toLowerCase();
-    if (type === 'remote') return true;
-    if (loc.includes('remote')) return true;
-    if (loc.includes('warszaw') || loc.includes('warsaw')) return true;
-    return false;
   }
 
   // Process results
