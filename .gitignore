@@ -2,6 +2,10 @@ node_modules/
 .worktrees/
 .env
 backups/
+.DS_Store
+**/.DS_Store
+data/cv-preview/
+data/cover-letters/
 
 # Runtime data files (generated, not project assets)
 data/jobs.json
@@ -24,5 +28,15 @@ data/test-write.txt
 data/test-screenshots/
 coverage/
 
+# Runtime user data (local-only, contains personal info)
+data/apply-queue.json
+data/profile.json
+
+# Generated CV batch test outputs
+data/cv-batch-*.md
+data/cv-comparison-results.md
+data/CV_*.md
+
 # Tracked project assets (kept intentionally):
-# data/mock-jobs.json, data/mock-jobs.js, data/source-logos.js
+# data/mock-jobs.json, data/mock-jobs.js, data/source-logos.js,
+# data/skill-clusters.json, data/search-keywords.json

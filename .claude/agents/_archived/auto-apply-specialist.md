@@ -1,7 +1,7 @@
 ---
 name: auto-apply-specialist
 description: Handles the automated job application pipeline — Puppeteer-based form filling, queue management, CAPTCHA detection, retry logic, and profile sync across job portals.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 model: sonnet
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: test-engineer
 description: Builds test coverage for the AI Job Hunter project — unit tests for dedup, salary, scoring, classification, and API endpoint tests using Jest with ESM support.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 model: sonnet
 ---
 

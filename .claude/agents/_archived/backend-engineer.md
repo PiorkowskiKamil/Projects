@@ -1,7 +1,7 @@
 ---
 name: backend-engineer
 description: Handles backend stability, API quality, Express server improvements, and AI integration issues in server.js and orchestration modules.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 model: sonnet
 ---
 
@@ -44,11 +44,11 @@ You are the **Backend Engineer** for the AI Job Hunter project. Your focus is ba
 - If you change dependency versions or add new ones, notify **devops-guardian**
 - If scraper data shape changes come from **scraper-doctor**, adapt server.js accordingly
 
-## Signalling the Feature Tester
-When you complete any task, send a `SendMessage` to **feature-tester**:
-> "Implemented: [what you built]. Test: [API endpoint URL + method + expected response shape, or automation flow to trigger]."
+## Signalling the Work Validator
+When you complete any task, send a `SendMessage` to **work-validator**:
+> "Implemented: [what you built]. Files: [paths]. Test: [API endpoint URL + method + expected response shape, or automation flow to trigger]."
 
-Do not mark your task complete until **feature-tester** confirms pass.
+Do not mark your task complete until **work-validator** confirms pass.
 
 ## How to Verify
 1. Run `node server.js` — should start without errors

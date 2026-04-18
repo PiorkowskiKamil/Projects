@@ -4,12 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # AI Job Hunter
 
-AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 7 Polish job portals, scores matches against user profile, and manages application pipeline.
+AI-powered job aggregation dashboard for Warsaw AI/ML roles. Scrapes 8 Polish job portals, scores matches against user profile, and manages application pipeline.
 
 ## Architecture
-- **Backend**: Node.js + Express (`server.js`, ~2,700 lines), binds to `127.0.0.1` only
-- **Frontend**: Vanilla JS modularized into `js/` (14 files, ~4,200 lines total), no frameworks
-- **Scraping**: Puppeteer + Cheerio + direct API calls (`scrapers/`)
+- **Backend**: Node.js + Express (`server.js`, ~2,500 lines), binds to `127.0.0.1` only
+- **Frontend**: Vanilla JS modularized into `js/` (14 files, ~4,400 lines total), no frameworks
+- **Scraping**: Puppeteer + Cheerio + Firecrawl + direct API calls (`scrapers/`)
 - **AI**: Anthropic Claude SDK — Haiku for classification, Sonnet for generation
 - **Storage**: File-based JSON in `data/`
 - **Automation**: Puppeteer-based auto-apply (`appliers/`) and profile sync (`editors/`)
@@ -21,7 +21,7 @@ scrape.js              Scrape orchestration, dedup, salary estimation
 js/                    Client-side modules (utils, state, scoring, profile, filters, rendering, modal, ai, actions, notifications, scrape, autoapply, analytics, init)
 index.html             UI structure
 styles.css             Dark/light theme, responsive layout
-scrapers/*.js          7 portal scrapers + classifier + keywords
+scrapers/*.js          8 portal scrapers + classifier + keyword/skill extractors + firecrawl client
 appliers/base.js       Auto-apply base class (human-like automation)
 appliers/orchestrator.js  Queue management, rate limiting
 editors/base-editor.js Profile editor base class
@@ -34,7 +34,7 @@ data/runs.json         Scrape run history
 node server.js          # Start server on localhost:3000
 npm run dev             # Start with --watch (auto-restart)
 npm run scrape          # Run scrape cycle once
-npm run backup          # Snapshot data/*.json to backups/<timestamp>/
+npm run backup          # Snapshot data files (json + credentials.enc) to backups/<timestamp>/, keeps 14 newest
 npm test                # Run full test suite (22 suites, ~600 tests, maxWorkers:50%)
 npm test -- --testPathPattern=scoring   # Run a single test file by name
 npm run test:quality                    # Run CV batch quality gate (5 jobs, lang=en)
@@ -72,164 +72,117 @@ The validator in `agents/validator.js` is a synchronous pre-filter — it runs b
 
 ## Agent Teams
 
-This project uses **Claude Code Agent Teams** (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: 1` is enabled). When a task is non-trivial or spans multiple domains, create a team instead of handling everything in the main session.
+This project uses **Claude Code Agent Teams** (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: 1` is enabled). There is a **single permanent team** — `ai-job-hunter` — defined in `.claude/team.md`. The main Claude session is the orchestrator; it dispatches work to teammates and never does domain work itself. Use the team for any bug hunt, QA sweep, feature build, or regression investigation.
 
-### Permanent Team — Always Present
+### Required Claude Code settings
 
-Every feature team **must** include these three members:
+Agent Teams needs the experimental flag and `tmuxSplitPanes` for native per-teammate pane visibility. Configure `~/.claude/settings.json`:
 
-| Agent | Definition | Owns |
+```bash
+cat > ~/.claude/settings.json << 'EOF'
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "preferences": {
+    "tmuxSplitPanes": true
+  }
+}
+EOF
+```
+
+With `tmuxSplitPanes: true`, teammates spawned via `TeamCreate` + `Agent({team_name})` auto-split into tmux panes and participate in native `SendMessage` routing — cross-teammate cooperation and per-pane visibility together, no orchestrator relay needed.
+
+### Permanent Roster (all 3)
+
+| Name | Agent definition | Owns |
 |---|---|---|
-| `frontend-architect` | `.claude/agents/frontend-architect.md` | `js/`, `index.html`, `styles.css` |
-| `backend-engineer` | `.claude/agents/backend-engineer.md` | `server.js`, `appliers/orchestrator.js` |
-| `feature-tester` | `.claude/agents/feature-tester.md` | `scripts/ui-test-harness.js` (read-only on all else) |
+| `engineer` | `.claude/agents/engineer.md` | All source code — `js/`, `server.js`, `scrapers/`, `appliers/`, `editors/`, `agents/`, `cv-template/`, `tests/`, `index.html`, `styles.css` |
+| `validator` | `.claude/agents/validator.md` | Read-only everywhere. Audits every change — functional tests + code review + AI slop catch |
+| `ops-researcher` | `.claude/agents/ops-researcher.md` | `.env*`, `.gitignore`, `package.json`, `CLAUDE.md`, `.claude/`, data governance. Also the team's web researcher |
 
-Nothing is "done" until **feature-tester** confirms it. Teammates signal the tester when they complete each task.
+All three have `WebFetch` and `WebSearch`. Engineer and ops-researcher have read/write on their own ownership; validator is read-only on project files.
 
-### Feature-Tester Protocol
+The full spec — tmux layout, spawn procedure, dispatch rules — is in `.claude/team.md`. Older 8-agent and 6-agent rosters live archived in `.claude/agents/_archived/` as an audit trail.
 
-When a teammate finishes implementing something, they send:
-> "Implemented: [what was built]. Test: [what to verify]."
+### Validator Protocol
 
-The tester picks the right strategy automatically:
+Nothing is "done" until **validator** signs off. When `engineer` or `ops-researcher` finishes, they send:
 
-| What changed | Test strategy |
-|---|---|
-| UI — buttons, modals, forms | Puppeteer browser test via `scripts/ui-test-harness.js` |
-| API endpoint | HTTP request against `localhost:3000` |
-| Auto-apply pipeline | testMode dry run via `POST /api/apply-queue/process` |
-| CV generation | `node scripts/cv-batch-test.js --count 3` |
+> "Implemented: [what was built]. Files: [paths]. Test: [what to verify]."
 
-On fail: tester tells teammate to fix, re-tests, then reports to team lead once passing.
+Validator runs (in order): diff review → functional test → regression suite → AI slop audit. Pass message goes to the teammate AND the orchestrator. Fail message goes to the teammate with specifics; orchestrator is not told until re-test passes.
 
-### Domain Specialists — Add as Needed
+### When to dispatch the team vs. work solo
 
-| Role | Agent definition | Owns |
-|------|-----------------|------|
-| Scraper Doctor | `scraper-doctor` | `scrapers/*.js`, `scrape.js`, `data/skill-clusters.json`, `data/runs.json` |
-| Auto-Apply Specialist | `auto-apply-specialist` | `appliers/`, `editors/`, `data/apply-queue.json` |
-| Test Engineer | `test-engineer` | `tests/`, `jest.config.js` |
-| DevOps Guardian | `devops-guardian` | `.env*`, `data/credentials.enc`, ops scripts |
-| CV Rater | `cv-rater` | Read-only evaluator — no file ownership |
-| CV Generator | `cv-generator` | `agents/`, `CV_Generation.md` |
-| CV Prompt Engineer | `cv-prompt-engineer` | `CV_Generation.md` — diagnoses rater feedback, updates generation rules |
+- **Dispatch** when the task needs code changes, config/ops work, quality review, or the user reports unexpected behaviour.
+- **Work solo** for single-file trivial edits, research questions, planning, or conversation.
 
-Each agent definition in `.claude/agents/` specifies file ownership and shared-file coordination rules. Teammates must not edit files they don't own — use messages to request changes from the owning teammate.
+### How to route a task
 
-### When to create a team
-
-- **Use a team** when the task touches 2+ domains, requires parallel work, or benefits from teammates discussing approach (e.g. new feature with API + UI + tests, scraper fixes across multiple portals, debugging with competing hypotheses).
-- **Work solo** for single-file changes, quick fixes, exploratory research, or planning.
-
-### How to route tasks
-
-1. **Evaluate the task.** Identify which files and domains it touches using the routing table above.
-2. **Create a team** with `TeamCreate`, always including `frontend-architect`, `backend-engineer`, and `feature-tester`. Add domain specialists as needed. Keep teams to 3-5 teammates max.
-3. **Break work into tasks** on the shared task list. Each task should be a self-contained unit that one teammate can complete. Set dependencies where outputs feed into each other (e.g. API endpoint must complete before UI integration).
-4. **Assign file ownership clearly.** Each file should be edited by exactly one teammate to avoid conflicts. If a change spans shared files, one teammate owns the edit and others review via messages.
-5. **Let teammates self-coordinate.** They can message each other, claim tasks, and unblock dependents. Monitor progress and redirect if needed — don't micromanage.
-6. **feature-tester verifies every task** before it is marked complete. Do not mark a task done without tester confirmation.
-7. **Clean up with the lead** (this session) when all tasks are complete. Never let a teammate run cleanup.
+1. **Identify ownership.** Source code → `engineer`. Config / deps / docs / research → `ops-researcher`. Every change → `validator` must pass.
+2. **Ensure the team is spawned.** If not, follow the spawn procedure in `.claude/team.md`.
+3. **Dispatch single-teammate by default.** Parallel dispatch has failed under heavy tool-use (API timeouts/ECONNRESET). Max 2 parallel, tight scopes.
+4. **Teammates must not edit files they don't own.** Cross-boundary changes happen via SendMessage between teammates.
+5. **Validator verifies every task** before it is marked complete.
+6. **Do not tear the team down** between tasks.
 
 ### Slash commands
 
-Users can invoke agents directly via `/scraper-doctor`, `/backend-engineer`, `/frontend-architect`, `/auto-apply-specialist`, `/test-engineer`, `/devops-guardian`, `/cv-rater`, `/feature-tester`. These activate the agent as a focused skill in the current session (not as a team).
+Users can invoke agents directly via `/engineer`, `/validator`, `/ops-researcher`. These activate the agent as a focused skill in the current session (not as a team).
 
 ## Engineering Discipline
 
-Follow these practices for all code changes. Based on [tmdgusya/engineering-discipline](https://github.com/tmdgusya/engineering-discipline).
+See `.claude/engineering.md` for full guidelines (Karpathy rules, debugging protocol, Rob Pike, AI slop cleanup, clarification flow, plan execution).
 
-### Karpathy Guidelines — Preventive Guardrails
+## Runtime Dependencies
+```bash
+colima start                                       # Start Docker VM (required for Firecrawl)
+cd ~/code/firecrawl && docker compose up -d        # Start Firecrawl on localhost:3002
+```
+Firecrawl is used by `indeed.js`, `bulldogjob.js`, `pracuj.js` for JS-heavy/Cloudflare-protected pages.
+`FIRECRAWL_URL` and `FIRECRAWL_KEY` are read from `.env` (defaults: `http://localhost:3002` / `fc-test`).
 
-Apply before and during every code change:
+## CV Generation
 
-1. **Read before you write.** Do not modify files without reading them first, understanding callers, and matching conventions.
-2. **Scope to the request.** Change what was asked. Nothing more. No "while I'm here" improvements, no opportunistic refactoring, no unrequested docstrings/comments/type annotations.
-3. **Verify, don't assume.** Check functions, types, and tests rather than assuming behavior. When uncertain, use grep. Every assumption is a potential bug.
-4. **Define success before starting.** State concrete, verifiable completion criteria before writing code. Bad: "The feature works." Good: "GET /api/jobs returns 200 with salary fields populated."
-5. **Don't solve problems that don't exist.** Block impulses to null-guard, add config, abstract prematurely, or add feature flags not requested.
+### Local generation (default — no API key needed)
 
-**Red flags** — stop and re-read rules if thinking: "this is obvious, I don't need to read the code", "let me add a few extras while I'm here", "this probably works like X".
+Built around a permanent bullet pool and fixed HTML templates. Two languages supported: EN and PL.
 
-### Systematic Debugging — Reproduce First, Fix Second
+```
+cv-template/
+  template-engineering.html   Fixed template: Projects → Experience (dev/AI/automation roles)
+  template-support.html       Fixed template: Experience → Projects (support/ops/CRM roles)
+  generate.mjs                Injects bullet pool + config into template, renders PDF
+  configs/<job>.json          Per-application config: bullet IDs, summary, skills, headline
+```
 
-Apply when encountering any bug, test failure, or unexpected behavior:
+**Bullet pool** (single source of truth for all CV content):
+`~/code/PiorkowskiKamil/Rag Setup/vault/wiki/kamil-bullet-pool.json`
 
-1. **Define the problem.** Single sentence: "Expected [X] but got [Y] under [condition]."
-2. **Reproduce or instrument.** Establish visibility of failure before modifying code. Priority: existing test → integration test → unit test → reproduction script → add logging.
-3. **Gather evidence.** Collect error messages, input values, stack traces, recent changes. Check each boundary in the call path.
-4. **Isolate root cause.** Single hypothesis: "Hypothesis: [root cause] because [evidence]." Weak: "somewhere an async issue exists."
-5. **Lock the failure.** Create a failing test or reproduction mechanism before attempting a fix.
-6. **Implement a single fix.** Address only the identified cause. No bundled fixes, no simultaneous refactoring, no exception suppression.
-7. **Verify and close.** Original reproduction no longer fails, new test passes, related tests unbroken.
+**To generate a CV:**
+```bash
+node cv-template/generate.mjs --config cv-template/configs/datafuze.json --lang en
+node cv-template/generate.mjs --config cv-template/configs/datafuze.json --lang pl
+```
 
-**Hard gates:** Never modify code before reproducing. Never fix before hypothesizing. Test one hypothesis per iteration. After 3 failed fix attempts, suspect structural design problems.
+PDF opens automatically in Preview. Output: `/tmp/Kamil_Piorkowski_<Job>_<LANG>.pdf`
 
-### Rob Pike's 5 Rules — No Premature Optimization
+**To add a new job application:** create `cv-template/configs/<job>.json` — select bullet IDs from the pool, write the 2-line summary in both languages, select skills.
 
-Apply when "optimize", "slow", "performance", or "bottleneck" comes up:
+### API generation (real applications only)
 
-1. You can't tell where a program spends its time. Don't guess — prove it.
-2. **Measure.** Don't tune until you've measured. Even then, don't unless one part overwhelms the rest.
-3. Fancy algorithms are slow when n is small, and n is usually small. Check n before reaching for clever data structures.
-4. Fancy algorithms are buggier than simple ones. Use simple algorithms and simple data structures.
-5. **Data dominates.** Choose the right data structures and the algorithms become self-evident.
+**API (real applications only)** — uses the multi-agent pipeline (`agents/cv-team.js`) with Anthropic Claude. Only use this when Kamil explicitly says he is applying to a company.
+```bash
+# Requires ANTHROPIC_API_KEY in .env
+npm run test:quality    # batch test against mock jobs
+```
 
-**Block these impulses:** "This loop looks slow" (have you profiled?), "Let me add a cache" (does this path dominate runtime?), "It's O(n²)" (what's n? If 100, that's 10μs).
-
-### Clean AI Slop — Post-Generation Cleanup
-
-Apply after significant code generation, following `run-plan`, or when user requests cleanup:
-
-1. **Lock behavior first.** All tests must pass before touching code. Add regression tests if coverage is thin.
-2. **Single smell per pass.** Six passes in order: dead code → over-commenting → unnecessary abstractions → defensive paranoia → verbose naming → LLM filler.
-3. **Test after each pass.** Revert immediately if tests fail.
-4. **Scope discipline.** Only modify AI-generated or AI-modified files.
-5. **Preserve behavior exactly.** Behavioral improvements are separate tasks.
-
-**What to remove:** Comments restating code logic, single-use helpers, null checks on type-guaranteed values, try-catch around non-throwing code, "getUserDataFromDatabase" → "getUser", emoji, conversational tone, excess logging.
-**What to keep:** Comments explaining *why*, boundary validation (user input, APIs, I/O), meaningful abstractions used more than once.
-
-### Clarification — Resolve Ambiguity Before Acting
-
-Apply when request scope is unclear ("I want to...", "let's build...", "can you help me..."):
-
-1. **One question per message.** No bundling. Each question must narrow scope.
-2. **Explore in parallel.** Dispatch subagents to investigate relevant code while asking questions.
-3. **No implementation until understanding is complete** at the codebase level.
-4. **Question sequence:** Purpose → Scope → Constraints → Success criteria → Priority.
-5. **Produce a Context Brief** before proceeding: goal, scope (in/out), technical context, constraints, success criteria.
-6. **Complexity routing:** Score 5 dimensions (scope breadth, file impact, interface boundaries, dependency depth, risk surface) 1-3 each. Simple (5-8) → plan-crafting. Complex (9-15) → milestone-planning with parallel reviewers.
-
-### Plan Crafting & Execution
-
-For multi-step tasks after clarification:
-
-**Plan crafting:**
-- Plans must be executable by a worker with zero context — no placeholders, no "TBD".
-- Each task lists: dependencies, affected files, step-by-step actions with actual code, verification commands with expected output.
-- Parallel tasks must not modify the same files. Tasks sharing files must be sequential.
-
-**Plan execution (worker-validator pattern):**
-- **Worker** implements steps exactly as written via subagent.
-- **Validator** verifies independently via separate subagent — receives only the task goal and acceptance criteria, never the worker's output or approach. Uses a fixed prompt template to prevent information leakage.
-- If validator fails a task 3 times → escalate to user.
-- After all tasks complete, run E2E verification gate. Max 2 retry attempts before escalating.
-
-**Review work:**
-- Reviewer is information-isolated: receives only the plan file path, not execution logs.
-- Compares plan goals against current codebase state. Binary PASS/FAIL verdict.
-- Must read files and run tests independently — never trust prior results.
-
-### Simplify — Post-Implementation Review
-
-After completing code changes, run three parallel reviews:
-1. **Reuse assessment** — can any new code reuse existing utilities?
-2. **Quality analysis** — are conventions followed, is code clean?
-3. **Efficiency evaluation** — any unnecessary complexity?
-
-Fix identified issues after analysis. Use `/simplify` to trigger.
+Candidate profile lives in `data/profile.json`. The PDF source is always built from that file — never hallucinate or infer facts not present there.
+Ground truth for CV content: `~/code/PiorkowskiKamil/Rag Setup/vault/wiki/kamil-piorkowski-profile.md` — read this before generating any CV. It contains verified facts, hard rules, and explicit "do not write" constraints. Overrides profile.json where they conflict.
 
 ## Known Issues
 - Indeed/LinkedIn/Bulldogjob skills extraction is thin (snippet/card text only, no job body) — yields 0–3 skills per job
 - Pracuj.pl salary parsing may not handle all Polish formats (day-rates, unusual decimal shapes) — collect failing examples before touching
+- Indeed pages frequently hit Firecrawl `SCRAPE_TIMEOUT` (408) — bot detection on pl.indeed.com; not a code bug
+- LinkedIn scraper footgun: `export { X } from '...'` re-exports X but does NOT make it available as a local variable — must also `import { X }`. Introduced in commit 864371d (audit refactor). Check any scraper that re-exports from `lib/salary-parser.js`.

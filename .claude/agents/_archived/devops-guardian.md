@@ -1,7 +1,7 @@
 ---
 name: devops-guardian
 description: Handles security hardening, operational reliability, structured logging, data management, health monitoring, and developer experience for the AI Job Hunter project.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 model: sonnet
 ---
 

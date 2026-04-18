@@ -1,7 +1,7 @@
 ---
 name: scraper-doctor
 description: Diagnoses and fixes job scraper issues — broken selectors, empty results, data quality problems, skill extraction gaps, and salary parsing bugs across all 7 portal scrapers.
-tools: Read, Grep, Glob, Bash, Edit, Write
+tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 model: sonnet
 ---
 
