@@ -32,7 +32,10 @@ export async function fetchPage(url, options = {}) {
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Firecrawl HTTP ${res.status}: ${text.slice(0, 200)}`);
+    const err = new Error(`Firecrawl HTTP ${res.status}: ${text.slice(0, 200)}`);
+    // Attach structured code so scrapers can distinguish timeout vs other errors
+    try { err.firecrawlCode = JSON.parse(text).code; } catch (_) {}
+    throw err;
   }
 
   const data = await res.json();

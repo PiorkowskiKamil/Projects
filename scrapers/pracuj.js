@@ -27,6 +27,7 @@ const parseSalary = parseSalaryText;
 
 export async function scrape(config = {}) {
   const results = [];
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[pracuj.pl] Fetching offers via Firecrawl...');
 
   const coreQueries = [
@@ -70,6 +71,7 @@ export async function scrape(config = {}) {
       try {
         const encodedQuery = encodeURIComponent(query);
         const url = `https://www.pracuj.pl/praca/${encodedQuery};kw/warszawa;wp?rd=30&pn=${pageNum}`;
+        if (diag.source_url == null) diag.source_url = url;
 
         const html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
 
@@ -93,6 +95,7 @@ export async function scrape(config = {}) {
           const offers = q.state?.data?.groupedOffers;
           if (!offers || !Array.isArray(offers)) continue;
           pageJobCount += offers.length;
+          diag.selector_count += offers.length;
 
           for (const offer of offers) {
             const title = offer.jobTitle || '';
@@ -147,6 +150,7 @@ export async function scrape(config = {}) {
         console.log(`[pracuj.pl] "${query}" page ${pageNum}: ${pageJobCount} offers`);
         await new Promise(r => setTimeout(r, 1500));
       } catch (err) {
+        if (err.firecrawlCode && diag.firecrawl_error_code == null) diag.firecrawl_error_code = err.firecrawlCode;
         console.error(`[pracuj.pl] Error for "${query}" page ${pageNum}:`, err.message);
         break;
       }
@@ -167,6 +171,7 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[pracuj.pl] Found ${unique.length} AI jobs`);
+  if (unique.length === 0) unique._diag = diag;
   return unique;
 }
 

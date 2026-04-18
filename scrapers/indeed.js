@@ -101,6 +101,7 @@ function parseSalaryFromJob(job) {
 
 export async function scrape(config = {}) {
   const results = [];
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[indeed] Fetching offers via Firecrawl...');
 
   const coreQueries = [
@@ -139,8 +140,9 @@ export async function scrape(config = {}) {
       const start = pageNum * RESULTS_PER_PAGE;
       try {
         const url = `https://pl.indeed.com/jobs?q=${encodeURIComponent(query)}&l=Warszawa&sort=date&radius=25&start=${start}`;
+        if (diag.source_url == null) diag.source_url = url;
 
-        const html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
+        const html = await fetchPage(url, { waitFor: 3000, timeout: 60000 });
         if (!html) {
           console.log(`[indeed] Page load failed for "${query}" page ${pageNum + 1}`);
           break;
@@ -152,6 +154,7 @@ export async function scrape(config = {}) {
           try {
             const mosaicData = JSON.parse(mosaicMatch[1]);
             const jobResults = mosaicData.metaData?.mosaicProviderJobCardsModel?.results || [];
+            diag.selector_count += jobResults.length;
 
             if (jobResults.length === 0) {
               console.log(`[indeed] No more results for "${query}" at page ${pageNum + 1}, moving on`);
@@ -216,6 +219,11 @@ export async function scrape(config = {}) {
 
         await new Promise(r => setTimeout(r, 2000));
       } catch (err) {
+        if (err.firecrawlCode && diag.firecrawl_error_code == null) diag.firecrawl_error_code = err.firecrawlCode;
+        if (err.firecrawlCode === 'SCRAPE_TIMEOUT') {
+          console.log(`[indeed] Timeout on "${query}" page ${pageNum + 1} — site likely blocking, skipping query`);
+          break; // No point retrying further pages for the same query
+        }
         console.error(`[indeed] Error for "${query}" page ${pageNum + 1}:`, err.message);
         break;
       }
@@ -237,6 +245,7 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[indeed] Found ${unique.length} AI jobs`);
+  if (unique.length === 0) unique._diag = diag;
   return unique;
 }
 

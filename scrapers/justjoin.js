@@ -23,6 +23,7 @@ function mapWorkType(workplace) {
 
 export async function scrape(config = {}) {
   const results = [];
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[justjoin.it] Fetching offers...');
 
   // Core slug + broader slugs when wideNet is enabled
@@ -43,7 +44,9 @@ export async function scrape(config = {}) {
         perPage: '100'
       });
 
-      const res = await fetch(`${API_URL}?${params}`, {
+      const requestUrl = `${API_URL}?${params}`;
+      if (diag.source_url == null) diag.source_url = requestUrl;
+      const res = await fetch(requestUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           'Accept': 'application/json',
@@ -52,18 +55,21 @@ export async function scrape(config = {}) {
       });
 
       if (!res.ok) {
+        diag.http_status = res.status;
         if (page === 1 && !isBroadPass) {
           // Fallback: try the older v1 API (only for core AI slug)
           console.log('[justjoin.it] v2 API returned', res.status, '- trying fallback...');
-          return await scrapeFallback();
+          return await scrapeFallback(diag);
         }
         console.log(`[justjoin.it] [${categorySlug}] Page ${page} returned ${res.status}, stopping pagination.`);
         break;
       }
+      if (diag.http_status == null) diag.http_status = res.status;
 
       const data = await res.json();
       const offers = data.data || data.offers || data || [];
       const offerList = Array.isArray(offers) ? offers : [];
+      diag.selector_count += offerList.length;
 
       if (offerList.length === 0) {
         console.log(`[justjoin.it] Page ${page} returned 0 offers, stopping pagination.`);
@@ -146,17 +152,21 @@ export async function scrape(config = {}) {
     console.log(`[justjoin.it] Found ${results.length} AI jobs total`);
   } catch (err) {
     console.error('[justjoin.it] Error:', err.message);
-    return await scrapeFallback();
+    return await scrapeFallback(diag);
   }
 
+  if (results.length === 0) results._diag = diag;
   return results;
 }
 
-async function scrapeFallback() {
+async function scrapeFallback(parentDiag) {
   const results = [];
+  const diag = parentDiag || { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   try {
     // Older API endpoint
-    const res = await fetch('https://justjoin.it/api/offers', {
+    const fallbackUrl = 'https://justjoin.it/api/offers';
+    if (diag.source_url == null) diag.source_url = fallbackUrl;
+    const res = await fetch(fallbackUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Accept': 'application/json'
@@ -164,11 +174,15 @@ async function scrapeFallback() {
     });
 
     if (!res.ok) {
+      diag.http_status = res.status;
       console.log('[justjoin.it] Fallback API also failed:', res.status);
+      results._diag = diag;
       return results;
     }
+    if (diag.http_status == null) diag.http_status = res.status;
 
     const offers = await res.json();
+    if (Array.isArray(offers)) diag.selector_count += offers.length;
 
     for (const offer of offers) {
       const title = offer.title || '';
@@ -218,5 +232,6 @@ async function scrapeFallback() {
   } catch (err) {
     console.error('[justjoin.it] Fallback error:', err.message);
   }
+  if (results.length === 0) results._diag = diag;
   return results;
 }

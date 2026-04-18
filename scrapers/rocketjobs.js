@@ -17,6 +17,7 @@ function mapExperience(level) {
 
 export async function scrape(config = {}) {
   const results = [];
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[rocketjobs] Fetching offers...');
 
   // RocketJobs API doesn't support slug/search filtering (tested 2026-03-31).
@@ -33,7 +34,9 @@ export async function scrape(config = {}) {
         orderBy: 'DESC'
       });
 
-      const res = await fetch(`${API_URL}?${params}`, {
+      const requestUrl = `${API_URL}?${params}`;
+      if (diag.source_url == null) diag.source_url = requestUrl;
+      const res = await fetch(requestUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           'Accept': 'application/json',
@@ -42,12 +45,15 @@ export async function scrape(config = {}) {
       });
 
       if (!res.ok) {
+        diag.http_status = res.status;
         console.log(`[rocketjobs] HTTP ${res.status} on page ${page}`);
         break;
       }
+      if (diag.http_status == null) diag.http_status = res.status;
 
       const data = await res.json();
       const offers = data.data || [];
+      diag.selector_count += offers.length;
 
       if (offers.length === 0) break;
 
@@ -112,5 +118,6 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[rocketjobs] Found ${results.length} AI jobs`);
+  if (results.length === 0) results._diag = diag;
   return results;
 }

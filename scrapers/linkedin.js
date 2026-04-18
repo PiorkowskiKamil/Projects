@@ -3,11 +3,13 @@ import * as cheerio from 'cheerio';
 import { isAIJob } from './keywords.js';
 import { extractSkills } from './extract-skills.js';
 
-// Re-export unified salary parser
-export { parseSalaryText } from '../lib/salary-parser.js';
+// Import and re-export unified salary parser
+import { parseSalaryText } from '../lib/salary-parser.js';
+export { parseSalaryText };
 
 export async function scrape(config = {}) {
   const results = [];
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[linkedin] Fetching offers...');
 
   // LinkedIn public job search (no login needed for basic listing)
@@ -49,6 +51,7 @@ export async function scrape(config = {}) {
       try {
         // LinkedIn public job search API (guest)
         const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${query}&location=Warsaw%2C+Masovian+District%2C+Poland&geoId=105076658&start=${start}&count=25`;
+        if (diag.source_url == null) diag.source_url = url;
 
         const res = await fetch(url, {
           headers: {
@@ -59,15 +62,19 @@ export async function scrape(config = {}) {
         });
 
         if (!res.ok) {
+          diag.http_status = res.status;
           console.log(`[linkedin] HTTP ${res.status} for query "${query}" (start=${start})`);
           break;
         }
+        if (diag.http_status == null) diag.http_status = res.status;
 
         const html = await res.text();
         const $ = cheerio.load(html);
 
+        const cardSelection = $('li');
+        diag.selector_count += cardSelection.length;
         let pageHits = 0;
-        $('li').each((_, el) => {
+        cardSelection.each((_, el) => {
           const $el = $(el);
           const title = $el.find('.base-search-card__title, h3').text().trim();
           const company = $el.find('.base-search-card__subtitle, h4').text().trim();
@@ -148,5 +155,6 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[linkedin] Found ${results.length} AI jobs`);
+  if (results.length === 0) results._diag = diag;
   return results;
 }

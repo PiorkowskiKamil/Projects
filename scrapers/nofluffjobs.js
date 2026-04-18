@@ -67,6 +67,7 @@ async function fetchPostingDetail(postSlug) {
 export async function scrape(config = {}) {
   const results = [];
   const seenIds = new Set();
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[nofluffjobs] Fetching offers...');
 
   try {
@@ -76,7 +77,9 @@ export async function scrape(config = {}) {
     // page returns the full set (> 1000 items) since further pages would be identical.
     for (let page = 1; page <= 10; page++) {
       try {
-      const res = await fetch(`${API_URL}?page=${page}&limit=100&criteria=city%3Dwarszawa%20category%3Dartificial-intelligence,data`, {
+      const requestUrl = `${API_URL}?page=${page}&limit=100&criteria=city%3Dwarszawa%20category%3Dartificial-intelligence,data`;
+      if (diag.source_url == null) diag.source_url = requestUrl;
+      const res = await fetch(requestUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           'Accept': 'application/json'
@@ -84,17 +87,20 @@ export async function scrape(config = {}) {
       });
 
       if (!res.ok) {
+        diag.http_status = res.status;
         if (page === 1) {
           console.log('[nofluffjobs] API returned', res.status, '- trying HTML fallback...');
-          return await scrapeHTML();
+          return await scrapeHTML(diag);
         }
         console.log(`[nofluffjobs] API returned ${res.status} on page ${page} - stopping pagination`);
         break;
       }
+      if (diag.http_status == null) diag.http_status = res.status;
 
       const data = await res.json();
       const postings = data.postings || data.results || data || [];
       const postingsArray = Array.isArray(postings) ? postings : [];
+      diag.selector_count += postingsArray.length;
 
       if (postingsArray.length === 0) {
         console.log(`[nofluffjobs] No more results on page ${page} - stopping pagination`);
@@ -212,16 +218,20 @@ export async function scrape(config = {}) {
     console.log(`[nofluffjobs] Found ${results.length} AI jobs`);
   } catch (err) {
     console.error('[nofluffjobs] Error:', err.message);
-    return await scrapeHTML();
+    return await scrapeHTML(diag);
   }
 
+  if (results.length === 0) results._diag = diag;
   return results;
 }
 
-async function scrapeHTML() {
+async function scrapeHTML(parentDiag) {
   const results = [];
+  const diag = parentDiag || { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   try {
-    const res = await fetch('https://nofluffjobs.com/pl/praca-it/ai?criteria=city%3Dwarszawa', {
+    const fallbackUrl = 'https://nofluffjobs.com/pl/praca-it/ai?criteria=city%3Dwarszawa';
+    if (diag.source_url == null) diag.source_url = fallbackUrl;
+    const res = await fetch(fallbackUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Accept': 'text/html'
@@ -229,15 +239,20 @@ async function scrapeHTML() {
     });
 
     if (!res.ok) {
+      diag.http_status = res.status;
       console.log('[nofluffjobs] HTML fallback failed:', res.status);
+      results._diag = diag;
       return results;
     }
+    if (diag.http_status == null) diag.http_status = res.status;
 
     const html = await res.text();
     const $ = cheerio.load(html);
 
     // Try to extract job listings from HTML
-    $('a[href*="/job/"], a[href*="/pl/job/"]').each((_, el) => {
+    const cardSelection = $('a[href*="/job/"], a[href*="/pl/job/"]');
+    diag.selector_count += cardSelection.length;
+    cardSelection.each((_, el) => {
       const $el = $(el);
       const title = $el.find('h3, .posting-title, .title').text().trim();
       const company = $el.find('.company-name, .posting-company').text().trim();
@@ -269,5 +284,6 @@ async function scrapeHTML() {
   } catch (err) {
     console.error('[nofluffjobs] HTML fallback error:', err.message);
   }
+  if (results.length === 0) results._diag = diag;
   return results;
 }

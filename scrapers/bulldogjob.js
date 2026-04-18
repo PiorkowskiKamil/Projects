@@ -141,6 +141,7 @@ function mapContractType(job) {
 export async function scrape(config = {}) {
   const results = [];
   const seenIds = new Set();
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[bulldogjob] Fetching offers via Firecrawl...');
 
   const coreUrls = [
@@ -169,6 +170,7 @@ export async function scrape(config = {}) {
     for (let page = 1; page <= 5; page++) {
       try {
         const url = page === 1 ? baseUrl : `${baseUrl}?page=${page}`;
+        if (diag.source_url == null) diag.source_url = url;
 
         const html = await fetchPage(url, { waitFor: 2000, timeout: 25000 });
         if (!html) {
@@ -177,6 +179,7 @@ export async function scrape(config = {}) {
         }
 
         const jobs = extractNextData(html);
+        diag.selector_count += jobs.length;
 
         if (jobs.length === 0) {
           console.log(`[bulldogjob] No jobs in __NEXT_DATA__ on page ${page} of ${baseUrl}`);
@@ -239,6 +242,7 @@ export async function scrape(config = {}) {
         if (jobs.length < 50) break;
         if (page < 5) await new Promise(r => setTimeout(r, 1000));
       } catch (err) {
+        if (err.firecrawlCode && diag.firecrawl_error_code == null) diag.firecrawl_error_code = err.firecrawlCode;
         console.error('[bulldogjob] Error:', err.message);
         break;
       }
@@ -278,6 +282,7 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[bulldogjob] Found ${results.length} AI jobs`);
+  if (results.length === 0) results._diag = diag;
   return results;
 }
 

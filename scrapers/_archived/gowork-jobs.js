@@ -10,7 +10,7 @@ const FIRECRAWL_KEY = process.env.FIRECRAWL_KEY || 'fc-test';
 /**
  * Fetch page content as markdown via Firecrawl.
  */
-async function fetchMarkdown(url) {
+async function fetchMarkdown(url, diag) {
   const res = await fetch(`${FIRECRAWL_URL}/v1/scrape`, {
     method: 'POST',
     headers: {
@@ -21,25 +21,40 @@ async function fetchMarkdown(url) {
     signal: AbortSignal.timeout(40000)
   });
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (diag) {
+      const text = await res.text().catch(() => '');
+      try { const code = JSON.parse(text).code; if (code && diag.firecrawl_error_code == null) diag.firecrawl_error_code = code; } catch (_) {}
+    }
+    return null;
+  }
   const data = await res.json();
-  if (!data.success) return null;
+  if (!data.success) {
+    if (diag && data.error && diag.firecrawl_error_code == null) diag.firecrawl_error_code = String(data.error).slice(0, 80);
+    return null;
+  }
   return data.data?.markdown || null;
 }
 
 /**
  * Search DuckDuckGo HTML for GoWork job listing URLs.
  */
-async function searchDDG(query) {
+async function searchDDG(query, diag) {
   const urls = [];
   try {
-    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+    const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    if (diag && diag.source_url == null) diag.source_url = ddgUrl;
+    const res = await fetch(ddgUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
       }
     });
 
-    if (!res.ok) return urls;
+    if (!res.ok) {
+      if (diag) diag.http_status = res.status;
+      return urls;
+    }
+    if (diag && diag.http_status == null) diag.http_status = res.status;
 
     const $ = cheerio.load(await res.text());
 
@@ -133,6 +148,7 @@ function parseJobPage(markdown, url) {
 export async function scrape(config = {}) {
   const results = [];
   const seenUrls = new Set();
+  const diag = { source_url: null, http_status: null, firecrawl_error_code: null, selector_count: 0 };
   console.log('[gowork-jobs] Searching DuckDuckGo for GoWork job listings...');
 
   const queries = [
@@ -151,7 +167,8 @@ export async function scrape(config = {}) {
 
   for (const query of queries) {
     try {
-      const jobUrls = await searchDDG(query);
+      const jobUrls = await searchDDG(query, diag);
+      diag.selector_count += jobUrls.length;
       console.log(`[gowork-jobs] "${query}" → ${jobUrls.length} job URLs`);
 
       for (const url of jobUrls) {
@@ -159,7 +176,7 @@ export async function scrape(config = {}) {
         seenUrls.add(url);
 
         try {
-          const markdown = await fetchMarkdown(url);
+          const markdown = await fetchMarkdown(url, diag);
           if (!markdown) continue;
 
           const job = parseJobPage(markdown, url);
@@ -183,5 +200,6 @@ export async function scrape(config = {}) {
   }
 
   console.log(`[gowork-jobs] Found ${results.length} AI jobs`);
+  if (results.length === 0) results._diag = diag;
   return results;
 }
