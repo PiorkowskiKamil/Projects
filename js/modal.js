@@ -3,10 +3,11 @@
 async function openModal(id) {
   const job = jobs.find(j => j.id === id);
   if (!job) return;
+  const SALARY_FLOOR = 500;
   let salaryStr;
-  if (job.salaryMin && job.salaryMax) {
+  if (job.salaryMin && job.salaryMax && job.salaryMin >= SALARY_FLOOR && job.salaryMax >= SALARY_FLOOR) {
     salaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo`;
-  } else if (job.salaryEstMin && job.salaryEstMax) {
+  } else if (job.salaryEstMin && job.salaryEstMax && job.salaryEstMin >= SALARY_FLOOR) {
     salaryStr = `~${job.salaryEstMin.toLocaleString()}–${job.salaryEstMax.toLocaleString()} PLN/mo (est. avg, not listed)`;
   } else {
     salaryStr = 'Not listed';
@@ -18,11 +19,12 @@ async function openModal(id) {
       ? renderDescription(job.description) + '<div class="desc-skeleton-group"><div class="desc-skeleton" style="width:90%"></div><div class="desc-skeleton" style="width:75%"></div><div class="desc-skeleton" style="width:85%"></div><div class="desc-skeleton" style="width:60%"></div><div class="desc-skeleton" style="width:70%"></div></div>'
       : '<div class="desc-skeleton-group"><div class="desc-skeleton" style="width:90%"></div><div class="desc-skeleton" style="width:75%"></div><div class="desc-skeleton" style="width:85%"></div><div class="desc-skeleton" style="width:60%"></div><div class="desc-skeleton" style="width:70%"></div></div>')
     : renderDescription(job.description);
+  const safeGwUrl = safeHttpUrl(job.goworkUrl);
 
   document.getElementById('modalBody').innerHTML = `
     <div class="modal-header">
       <h2>${esc(job.title)}</h2>
-      <div class="company-name">${esc(job.company)} &middot; ${esc(job.location)}${job.isOutsourcing ? ` <span class="outsourcing-badge-modal" title="${esc(job.outsourcingConfidence)} confidence: ${esc(job.outsourcingReason)}">Outsourcing / Staffing</span>` : ''}</div>
+      <div class="company-name">${safeGwUrl ? `<a href="${esc(safeGwUrl)}" target="_blank" rel="noopener">${esc(job.company)}</a>` : esc(job.company)} &middot; ${esc(job.location)}${job.isOutsourcing ? ` <span class="outsourcing-badge-modal" title="${esc(job.outsourcingConfidence)} confidence: ${esc(job.outsourcingReason)}">Outsourcing / Staffing</span>` : ''}</div>
     </div>
 
     <div class="modal-meta">
@@ -113,6 +115,8 @@ async function openModal(id) {
       if (data.description) {
         job.description = data.description;
         descEl.innerHTML = renderDescription(data.description);
+      } else if (job.description) {
+        descEl.innerHTML = renderDescription(job.description);
       } else {
         descEl.innerHTML = '<em class="desc-empty">No description available</em>';
       }
@@ -122,11 +126,11 @@ async function openModal(id) {
         const salaryEl = document.getElementById('modalSalary');
         if (salaryEl) {
           let updatedSalaryStr;
-          if (job.salaryMin && job.salaryMax) {
+          if (job.salaryMin && job.salaryMax && job.salaryMin >= 500 && job.salaryMax >= 500) {
             updatedSalaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo`;
-          } else if (job.salaryMin) {
+          } else if (job.salaryMin && job.salaryMin >= 500) {
             updatedSalaryStr = `${job.salaryMin.toLocaleString()}+ PLN/mo`;
-          } else if (job.salaryMax) {
+          } else if (job.salaryMax && job.salaryMax >= 500) {
             updatedSalaryStr = `up to ${job.salaryMax.toLocaleString()} PLN/mo`;
           }
           if (updatedSalaryStr) salaryEl.textContent = updatedSalaryStr;
@@ -134,7 +138,7 @@ async function openModal(id) {
       }
     } catch {
       const descEl = document.getElementById('modalDesc');
-      if (descEl) descEl.innerHTML = '<em class="desc-empty">Could not load description</em>';
+      if (descEl && !job.description) descEl.innerHTML = '<em class="desc-empty">Could not load description</em>';
     }
   }
 }
@@ -346,6 +350,7 @@ function openAICV(id) {
     return;
   }
   modal.style.display = 'flex';
+  trapFocus(modal);
 }
 
 function showCVGenerator(id) {

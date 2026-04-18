@@ -1,5 +1,13 @@
 // ── All view rendering ─────────────────────────────────────────
 
+// Salary below this threshold (PLN) is likely unconverted hourly/daily — treat as missing
+const SALARY_DISPLAY_FLOOR = 500;
+
+function formatSalaryK(min, max) {
+  if (!min || !max || min < SALARY_DISPLAY_FLOOR || max < SALARY_DISPLAY_FLOOR) return null;
+  return `${(min / 1000).toFixed(0)}k–${(max / 1000).toFixed(0)}k`;
+}
+
 const _decodeEl = typeof document !== 'undefined' ? document.createElement('textarea') : null;
 function decodeHTMLEntities(str) {
   if (!_decodeEl || !str) return str || '';
@@ -7,24 +15,37 @@ function decodeHTMLEntities(str) {
   return _decodeEl.value;
 }
 
+// Allowlist config for job-description sanitization.
+// Kept in sync with tests/sanitize-logic.js. Any change here must be mirrored there.
+const SANITIZE_CONFIG = {
+  ALLOWED_TAGS: ['p', 'ul', 'ol', 'li', 'b', 'strong', 'i', 'em', 'br', 'a', 'h3', 'h4', 'h5'],
+  ALLOWED_ATTR: ['href', 'target', 'rel'],
+  ALLOWED_URI_REGEXP: /^(?:https?:|#|\/)/i
+};
+
 function renderDescription(html) {
   if (!html) return '<em class="desc-empty">No description available</em>';
   if (html.includes('&lt;') || html.includes('&amp;')) html = decodeHTMLEntities(html);
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<form[\s\S]*?<\/form>/gi, '')
-    .replace(/<object[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed[^>]*>/gi, '')
-    .replace(/<link[^>]*>/gi, '')
-    .replace(/<meta[^>]*>/gi, '')
-    .replace(/<input[^>]*>/gi, '')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, '')
-    .replace(/on\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/on\w+\s*=\s*'[^']*'/gi, '')
-    .replace(/on\w+\s*=\s*[^\s>]*/gi, '')
-    .replace(/javascript\s*:/gi, 'blocked:');
+
+  // Prefer native Sanitizer (spec still evolving — only when both trustedTypes
+  // and Element.prototype.setHTML are present).
+  if (typeof window !== 'undefined'
+    && window.trustedTypes
+    && typeof Element !== 'undefined'
+    && typeof Element.prototype.setHTML === 'function') {
+    try {
+      const div = document.createElement('div');
+      div.setHTML(html, { sanitizer: new Sanitizer() });
+      return div.innerHTML;
+    } catch { /* fall through to DOMPurify */ }
+  }
+
+  if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
+    return DOMPurify.sanitize(html, SANITIZE_CONFIG);
+  }
+
+  // DOMPurify failed to load — never return raw HTML. Degrade to escaped plain text.
+  return esc(html);
 }
 
 function renderExpiryBar(job, forModal = false) {
@@ -103,13 +124,17 @@ function renderJobs(filtered) {
 
   tbody.innerHTML = paginated.map(job => {
     const ms = job.matchScore || 0;
-    const typeClass = `type-${job.type}`;
+    const typeClass = `type-${esc(job.type)}`;
     const topSkills = (job.skills || []).slice(0, 3).map(s => skillName(s)).filter(Boolean);
     let salaryStr;
-    if (job.salaryMin && job.salaryMax) {
-      salaryStr = `${(job.salaryMin/1000).toFixed(0)}k–${(job.salaryMax/1000).toFixed(0)}k`;
+    const salaryK = formatSalaryK(job.salaryMin, job.salaryMax);
+    if (salaryK) {
+      salaryStr = salaryK;
     } else if (job.salaryEstMin && job.salaryEstMax) {
-      salaryStr = `<span class="salary-est">~${(job.salaryEstMin/1000).toFixed(0)}k–${(job.salaryEstMax/1000).toFixed(0)}k</span><span class="salary-not-listed">Not listed</span>`;
+      const estK = formatSalaryK(job.salaryEstMin, job.salaryEstMax);
+      salaryStr = estK
+        ? `<span class="salary-est">~${estK}</span><span class="salary-not-listed">Not listed</span>`
+        : '<span class="salary-not-listed">Not listed</span>';
     } else {
       salaryStr = '<span class="salary-not-listed">Not listed</span>';
     }
@@ -123,6 +148,7 @@ function renderJobs(filtered) {
 
     const genBadges = (job.generatedCV ? '<span class="gen-indicator" title="CV generated">CV</span>' : '') +
                       (job.coverLetter ? '<span class="gen-indicator" title="CL generated">CL</span>' : '');
+    const safeGwUrl = safeHttpUrl(job.goworkUrl);
 
     return `<tr data-id="${job.id}" class="${isExpired ? 'row-expired' : ''} ${boosted ? 'row-boosted' : ''}">
       <td class="col-score"><span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span></td>
@@ -130,10 +156,10 @@ function renderJobs(filtered) {
         <span class="job-title" data-action="open-modal" data-id="${esc(job.id)}">${highlight(job.title, searchQuery)}</span>${genBadges}
         ${topSkills.length ? `<div class="inline-skills">${topSkills.map(s => `<span class="inline-skill">${esc(s)}</span>`).join('')}</div>` : ''}
       </td>
-      <td class="col-company">${highlight(job.company, searchQuery)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.isOutsourcing ? `<span class="outsourcing-badge" title="Likely outsourcing/staffing firm (${esc(job.outsourcingConfidence)}: ${esc(job.outsourcingReason)})">OUT</span>` : ''}${job.goworkRating
-        ? `<a class="rating-badge" style="${ratingGradient(job.goworkRating)}" href="${esc(job.goworkUrl || '#')}" target="_blank" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></a>`
+      <td class="col-company">${safeGwUrl ? `<a href="${esc(safeGwUrl)}" target="_blank" rel="noopener">${highlight(job.company, searchQuery)}</a>` : highlight(job.company, searchQuery)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.isOutsourcing ? `<span class="outsourcing-badge" title="Likely outsourcing/staffing firm (${esc(job.outsourcingConfidence)}: ${esc(job.outsourcingReason)})">OUT</span>` : ''}${job.goworkRating
+        ? (safeGwUrl ? `<a class="rating-badge" style="${ratingGradient(job.goworkRating)}" href="${esc(safeGwUrl)}" target="_blank" rel="noopener" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></a>` : `<span class="rating-badge" style="${ratingGradient(job.goworkRating)}" title="GoWork: ${job.goworkRating.toFixed(1)}/5 (${job.goworkReviewCount || 0} reviews)">${job.goworkRating.toFixed(1)}<span class="rating-count">(${job.goworkReviewCount || 0})</span></span>`)
         : '<span class="rating-badge rating-niche" title="Not rated on GoWork — likely niche or international">Niche</span>'}</td>
-      <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''} <span class="type-badge ${typeClass}">${capitalize(job.type)}</span></td>
+      <td class="col-salary"><span class="salary">${salaryStr}</span>${belowFloor ? '<span class="salary-below" title="Below your minimum salary">&#9660;</span>' : ''} <span class="type-badge ${typeClass}">${esc(capitalize(job.type))}</span></td>
       <td class="col-posted"><span class="${dateClass}">${formatDate(job.postedDate)}</span>${renderExpiryBar(job)}</td>
       <td class="col-status">
         <select class="status-select status-${job.status}" data-action="set-status" data-id="${esc(job.id)}">
@@ -189,11 +215,8 @@ function renderJobCards(filtered) {
     const ms = job.matchScore || 0;
     const topSkills = (job.skills || []).slice(0, 5).map(s => skillName(s)).filter(Boolean);
     let salaryStr;
-    if (job.salaryMin && job.salaryMax) {
-      salaryStr = `${(job.salaryMin/1000).toFixed(0)}k–${(job.salaryMax/1000).toFixed(0)}k PLN`;
-    } else {
-      salaryStr = '';
-    }
+    const salaryK = formatSalaryK(job.salaryMin, job.salaryMax);
+    salaryStr = salaryK ? `${salaryK} PLN` : '';
 
     return `<div class="job-card" data-action="open-modal" data-id="${esc(job.id)}">
       <div class="card-header">
@@ -207,8 +230,8 @@ function renderJobCards(filtered) {
       </div>
       <h3 class="card-title">${highlight(job.title, searchQuery)}</h3>
       <div class="card-meta">
-        <span class="type-badge type-${esc(job.type)}">${capitalize(job.type)}</span>
-        <span class="level-badge">${capitalize(job.experience)}</span>
+        <span class="type-badge type-${esc(job.type)}">${esc(capitalize(job.type))}</span>
+        <span class="level-badge">${esc(capitalize(job.experience))}</span>
         ${salaryStr ? `<span class="card-salary">${salaryStr}</span>` : ''}
         <span class="card-date">${formatDate(job.postedDate)}</span>
       </div>
@@ -263,9 +286,7 @@ function renderKanban(filtered) {
       </div>
       <div class="kanban-cards">${colJobs.length === 0 ? '<div class="kanban-empty">No jobs</div>' : colJobs.map(job => {
           const ms = job.matchScore || 0;
-          const salary = job.salaryMin && job.salaryMax
-            ? `${(job.salaryMin/1000).toFixed(0)}k-${(job.salaryMax/1000).toFixed(0)}k`
-            : '';
+          const salary = formatSalaryK(job.salaryMin, job.salaryMax) || '';
           return `<div class="kanban-card" draggable="true"
             data-action="open-modal" data-id="${esc(job.id)}" data-drag-id="${esc(job.id)}">
             <div class="kanban-card-top">

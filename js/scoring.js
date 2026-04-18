@@ -280,7 +280,6 @@ async function loadSkillClusters() {
     if (data.clusters && Object.keys(data.clusters).length > 0) {
       aiSkillClusters = data.clusters;
       invalidateClusterMap();
-      console.log(`[skills] Loaded ${Object.keys(aiSkillClusters).length} skill clusters${data.cached ? ' (cached)' : ' (AI-generated)'}`);
     }
   } catch {
     // API unavailable — hardcoded fallback will be used

@@ -77,7 +77,7 @@ function renderAutoApply() {
 
 function renderQueueCard(item, mode) {
   const scoreHue = (item.matchScore / 100) * 120;
-  const stateClass = `state-${item.state}`;
+  const stateClass = `state-${esc(item.state)}`;
   const stateLabel = {
     queued: 'Queued', generating: 'Generating...', ready: 'Ready',
     gen_failed: 'Gen Failed', approved: 'Approved', applying: 'Applying...',
