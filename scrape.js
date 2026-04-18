@@ -11,7 +11,6 @@ import { scrape as scrapeBulldog } from './scrapers/bulldogjob.js';
 import { scrape as scrapeRocket } from './scrapers/rocketjobs.js';
 import { scrape as scrapeLinkedin } from './scrapers/linkedin.js';
 import { scrape as scrapeIndeed } from './scrapers/indeed.js';
-import { scrape as scrapeGoworkJobs } from './scrapers/gowork-jobs.js';
 import { fetchRatings } from './scrapers/gowork.js';
 import { classifyJobs } from './scrapers/classifier.js';
 import { extractSkills } from './scrapers/extract-skills.js';
@@ -61,8 +60,7 @@ const ALL_SCRAPERS = [
   { name: 'bulldogjob',  fn: scrapeBulldog },
   { name: 'rocketjobs',  fn: scrapeRocket },
   { name: 'linkedin',    fn: scrapeLinkedin },
-  { name: 'indeed',      fn: scrapeIndeed },
-  { name: 'gowork',      fn: scrapeGoworkJobs }
+  { name: 'indeed',      fn: scrapeIndeed }
 ];
 
 // ── Deduplication ──────────────────────────────────────────────
@@ -332,25 +330,44 @@ export async function runScrape(sourceFilter, config = {}) {
     return null;
   }
 
+  // ── Warsaw-only location guard (second layer after scraper-level filters) ──
+  function isWarsawOrRemote(job) {
+    const loc = (job.location || '').toLowerCase();
+    const type = (job.type || '').toLowerCase();
+    if (type === 'remote') return true;
+    if (loc.includes('remote')) return true;
+    if (loc.includes('warszaw') || loc.includes('warsaw')) return true;
+    return false;
+  }
+
   // Process results
   for (const result of results) {
     const { name, jobs, status, error } = result.value || result.reason || {};
     const sourceJobs = jobs || [];
+    const diagnostic = (jobs && jobs._diag) || null;
 
     // Filter out malformed jobs before dedup
     const validJobs = [];
     let invalidCount = 0;
+    let nonWarsawCount = 0;
     for (const job of sourceJobs) {
       const issue = validateJobShape(job);
       if (issue) {
         console.warn(`[${name}] Skipping invalid job: ${issue}`, job.title || '(no title)');
         invalidCount++;
-      } else {
-        validJobs.push(job);
+        continue;
       }
+      if (!isWarsawOrRemote(job)) {
+        nonWarsawCount++;
+        continue;
+      }
+      validJobs.push(job);
     }
     if (invalidCount > 0) {
       console.log(`[${name}] Filtered out ${invalidCount} invalid jobs`);
+    }
+    if (nonWarsawCount > 0) {
+      console.log(`[${name}] Filtered out ${nonWarsawCount} non-Warsaw jobs`);
     }
 
     let newCount = 0;
@@ -393,11 +410,13 @@ export async function runScrape(sourceFilter, config = {}) {
       newCount++;
     }
 
+    let finalStatus = status || 'completed';
+    if (finalStatus === 'completed' && sourceJobs.length === 0) finalStatus = 'empty';
     runResults.push({
       timestamp: new Date().toISOString(),
       query: 'AI jobs Warsaw',
       source: name,
-      status: status || 'completed',
+      status: finalStatus,
       found: sourceJobs.length,
       invalid: invalidCount,
       qualified: validJobs.length,
@@ -405,7 +424,8 @@ export async function runScrape(sourceFilter, config = {}) {
       richnessMerged,
       backfilled,
       new: newCount,
-      error: error || null
+      error: error || null,
+      ...(diagnostic && (finalStatus === 'empty' || finalStatus === 'failed') ? { diagnostic } : {})
     });
   }
 

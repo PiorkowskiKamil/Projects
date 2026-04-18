@@ -18,7 +18,7 @@ import {
   buildCVSystemPrompt, parseCVOutput, cvTextToHtml
 } from './lib/cv-templates.js';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { runScrape, addScrapeSSEClient } from './scrape.js';
+import { runScrape, addScrapeSSEClient, normalizeSalary } from './scrape.js';
 import { listArchiveFiles, readArchive } from './lib/archive.js';
 import { scoreAllJobs } from './lib/scoring.js';
 import { parseSalaryText } from './lib/salary-parser.js';
@@ -172,6 +172,26 @@ const app = express();
 
 app.use(express.json({ limit: '2mb' }));
 
+// Normalize body-parser JSON errors to the project's standard shape
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON body', code: 'BAD_REQUEST' });
+  }
+  next(err);
+});
+
+// Reject cross-origin mutating requests. Missing Origin is accepted (curl / same-origin).
+const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
+app.use((req, res, next) => {
+  if (!MUTATING_METHODS.has(req.method)) return next();
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    return res.status(403).json({ error: 'Bad origin', code: 'BAD_ORIGIN' });
+  }
+  next();
+});
+
 // ── Rate limiter for AI generation ────────────────────────────
 const aiRateLimit = { count: 0, resetAt: 0 };
 function checkAIRateLimit() {
@@ -234,14 +254,14 @@ app.get('/api/health', (req, res) => {
   try {
     const runs = JSON.parse(readFileSync(join(__dirname, 'data', 'runs.json'), 'utf-8'));
     if (Array.isArray(runs) && runs.length > 0) {
-      lastScrapeRun = runs[runs.length - 1].timestamp || runs[runs.length - 1].date || null;
+      lastScrapeRun = runs[0].timestamp || runs[0].date || null;
     }
   } catch {}
 
   let jobCount = 0;
   try {
-    const jobs = JSON.parse(readFileSync(join(__dirname, 'data', 'jobs.json'), 'utf-8'));
-    jobCount = Array.isArray(jobs) ? jobs.length : 0;
+    const data = JSON.parse(readFileSync(join(__dirname, 'data', 'jobs.json'), 'utf-8'));
+    jobCount = Array.isArray(data?.jobs) ? data.jobs.length : 0;
   } catch {}
 
   let dataSize = 0;
@@ -393,6 +413,8 @@ app.post('/api/rescore', generalLimiter, (req, res) => {
     const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
     const profile = JSON.parse(readFileSync(profilePath, 'utf-8'));
     const jobs = data.jobs || [];
+    // Retroactively fix unconverted hourly/annual salaries
+    for (const job of jobs) normalizeSalary(job);
     scoreAllJobs(jobs, profile);
     atomicWriteJsonSync(dataPath, data);
     res.json({ rescored: jobs.length });
@@ -1702,7 +1724,8 @@ function saveClusterCache(data) {
 
 app.post('/api/cluster-skills', aiLimiter, async (req, res) => {
   const { skills } = req.body;
-  if (!skills?.length) return res.status(400).json({ error: 'Missing skills array', code: 'VALIDATION_ERROR' });
+  if (!Array.isArray(skills)) return res.status(400).json({ error: 'skills must be array', code: 'VALIDATION_ERROR' });
+  if (!skills.length) return res.status(400).json({ error: 'Missing skills array', code: 'VALIDATION_ERROR' });
 
   // Check cache — reuse if the skill list hasn't changed much
   const skillHash = crypto.createHash('md5').update(skills.sort().join('|')).digest('hex');
@@ -2186,7 +2209,7 @@ app.get('/api/profile-sync/events', (req, res) => {
   addSyncSSEClient(res);
 });
 
-app.post('/api/profile-sync/push', async (req, res) => {
+app.post('/api/profile-sync/push', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal, profile, fields } = req.body;
   if (!portal || !profile || !fields?.length) {
@@ -2200,7 +2223,7 @@ app.post('/api/profile-sync/push', async (req, res) => {
   }
 });
 
-app.post('/api/profile-sync/pull', async (req, res) => {
+app.post('/api/profile-sync/pull', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal } = req.body;
   if (!portal) return res.status(400).json({ error: 'Missing portal' });
@@ -2228,7 +2251,7 @@ app.post('/api/profile-sync/pull', async (req, res) => {
   }
 });
 
-app.post('/api/profile-sync/upload-cv', async (req, res) => {
+app.post('/api/profile-sync/upload-cv', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal, pdfPath } = req.body;
   if (!portal || !pdfPath) return res.status(400).json({ error: 'Missing portal or pdfPath' });
@@ -2240,7 +2263,7 @@ app.post('/api/profile-sync/upload-cv', async (req, res) => {
   }
 });
 
-app.post('/api/profile-sync/push-all', async (req, res) => {
+app.post('/api/profile-sync/push-all', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { profile, fields, portals } = req.body;
   if (!profile || !fields?.length || !portals?.length) {
@@ -2254,7 +2277,7 @@ app.post('/api/profile-sync/push-all', async (req, res) => {
   }
 });
 
-app.post('/api/profile-sync/pull-all', async (req, res) => {
+app.post('/api/profile-sync/pull-all', generalLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portals, localProfile } = req.body;
   if (!portals?.length) return res.status(400).json({ error: 'Missing portals' });
@@ -2283,7 +2306,7 @@ app.post('/api/profile-sync/pull-all', async (req, res) => {
   }
 });
 
-app.post('/api/profile-sync/generate-and-upload-cv', async (req, res) => {
+app.post('/api/profile-sync/generate-and-upload-cv', aiLimiter, async (req, res) => {
   if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   if (!anthropic) return res.status(503).json({ error: 'Requires ANTHROPIC_API_KEY' });
   const { profile, language, portals } = req.body;
