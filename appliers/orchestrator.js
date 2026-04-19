@@ -327,11 +327,24 @@ export function getRateLimitStats() {
 // ── Main processing loop ──────────────────────────────────────
 
 let processingLock = null;
+// Guards against stacking multiple pending retry wake-ups (fix #1). At most
+// one setTimeout is in flight at any moment, scheduled for the earliest
+// future nextRetryAt at the end of a processApprovedJobs cycle.
+let pendingRetryWakeup = null;
+// Dependency injection holders so the retry wake-up can recall the loop
+// with the same args the current cycle used.
+let lastGetCredentials = null;
+let lastGetBrowser = null;
+let lastOptions = null;
 
 export async function processApprovedJobs(getCredentials, getBrowser, options = {}) {
   if (processingLock) {
     return { status: 'already_processing' };
   }
+  // Remember args for the retry wake-up (fix #1).
+  lastGetCredentials = getCredentials;
+  lastGetBrowser = getBrowser;
+  lastOptions = options;
 
   const { dryRun = false, testMode = false } = options;
   let releaseLock;
@@ -626,6 +639,38 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
     releaseLock();
     processingLock = null;
     emitSSE({ type: dryRun ? 'dry_run_complete' : 'processing_complete', results });
+
+    // Fix #1 — auto-trigger pending retries. If any approved items have a
+    // nextRetryAt in the future, schedule a single setTimeout to re-invoke
+    // processApprovedJobs when the earliest one becomes ready. Guard against
+    // stacking multiple wake-ups (pendingRetryWakeup), and cap the wait so we
+    // don't hold a timer forever.
+    try {
+      const postRun = loadQueue();
+      const futureRetries = (postRun.queue || [])
+        .filter(q => q.state === 'approved' && typeof q.nextRetryAt === 'number' && q.nextRetryAt > Date.now())
+        .map(q => q.nextRetryAt);
+      if (futureRetries.length > 0) {
+        const earliest = Math.min(...futureRetries);
+        const waitMs = Math.max(500, earliest - Date.now() + 200);
+        // Cap at 10 minutes — beyond that, defer to the next user-triggered apply cycle.
+        const cappedWaitMs = Math.min(waitMs, 10 * 60 * 1000);
+        if (pendingRetryWakeup) clearTimeout(pendingRetryWakeup);
+        pendingRetryWakeup = setTimeout(() => {
+          pendingRetryWakeup = null;
+          // Use the most recently captured args so dispatch matches the caller.
+          if (lastGetCredentials && lastGetBrowser) {
+            processApprovedJobs(lastGetCredentials, lastGetBrowser, lastOptions || {})
+              .catch(err => console.error('[orchestrator] retry wake-up failed:', err.message));
+          }
+        }, cappedWaitMs);
+        // Don't keep the Node event loop alive just for a retry wake-up.
+        if (pendingRetryWakeup.unref) pendingRetryWakeup.unref();
+        emitSSE({ type: 'retry_scheduled', waitMs: cappedWaitMs, pending: futureRetries.length });
+      }
+    } catch (err) {
+      console.error('[orchestrator] retry-scheduler failed:', err.message);
+    }
   }
 }
 

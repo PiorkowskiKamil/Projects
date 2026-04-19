@@ -300,9 +300,13 @@ app.post('/api/anthropic-key', generalLimiter, (req, res) => {
   }
   const trimmed = apiKey.trim();
   try {
+    // Fix (team audit #5): do NOT mutate process.env. The key belongs only on
+    // the Anthropic client instance. Writing it to process.env makes it leakable
+    // via any `console.log(process.env)` or crash dump for the rest of the
+    // process lifetime. Prior log message said "not persisted" — keep that
+    // promise literal.
     anthropic = new Anthropic({ apiKey: trimmed });
-    process.env.ANTHROPIC_API_KEY = trimmed;
-    console.log('[anthropic-key] API key set in-memory (not persisted)');
+    console.log('[anthropic-key] API key set on in-memory Anthropic client');
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message, code: 'SET_FAILED' });

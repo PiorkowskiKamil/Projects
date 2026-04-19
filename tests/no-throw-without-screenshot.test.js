@@ -19,8 +19,8 @@ const APPLIERS_DIR = resolve(__dirname, '..', 'appliers');
 // `throw new ApplyError`. New sites MUST be compliant; touching these lines
 // should also make them compliant (and then be removed from the set below).
 const LEGACY_EXEMPTIONS = new Set([
-  'base.js:219',
-  'base.js:288',
+  'base.js:222',
+  'base.js:291',
   'bulldogjob.js:18',
   'bulldogjob.js:31',
   'bulldogjob.js:50',

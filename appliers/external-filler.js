@@ -16,14 +16,17 @@ const FIELD_MAP = [
   { re: /(github)/i,                                                   kind: 'github' },
   { re: /(first.?name|given.?name|imi[eęę])/i,                         kind: 'first_name' },
   { re: /(last.?name|family.?name|surname|nazwisko)/i,                 kind: 'last_name' },
-  { re: /\bfull.?name\b|\byour.?name\b|(^|\s)name(?!.*(company|firm|user))/i, kind: 'full_name' },
+  // Reject labels that contain "Company Name" / "User Name" / "Firm Name" (the
+  // "Name" token belongs to the preceding noun, not to a person-name field).
+  // Uses a negative lookbehind to guard the `(^|\s)name` path.
+  { re: /\bfull.?name\b|\byour.?name\b|(?<!\b(?:company|firm|user)\s+)(^|\s)name\b(?!.*(?:company|firm|user))/i, kind: 'full_name' },
   { re: /(e[-\s]?mail)/i,                                              kind: 'email' },
   { re: /(phone|telefon|numer.*(kom|tel)|mobile|gsm)/i,                kind: 'phone' },
   { re: /(cv|resume|curriculum.?vitae)/i,                              kind: 'cv_file',       type: 'file' },
   { re: /(cover.?letter|list.?motywacyjn)/i,                           kind: 'cover_letter',  type: 'textarea' },
   { re: /(about.?you|tell.?us|powied.*o.?sobie|wi[eę]cej.?o.?sobie)/i, kind: 'about_me',      type: 'textarea' },
   { re: /(salary|wynagrodz|oczekiwani[a-z]*\s*finansow|expected.?earn|compensation)/i, kind: 'salary' },
-  { re: /(availability|dost[eę]pnoś|start.?date|kiedy.?mo[zż]esz|earliest.?start)/i, kind: 'availability' },
+  { re: /(availability|dost[eę]pnoś|start.?date|kiedy.?mo[zż]esz|earliest.?start|when\s+can\s+you\s+start)/i, kind: 'availability' },
   { re: /(english|angielsk)/i,                                         kind: 'english_level' },
   { re: /(polish|polsk)/i,                                             kind: 'polish_level' },
   { re: /(languages|j[eę]zyk)/i,                                       kind: 'languages_multi' },
@@ -204,8 +207,14 @@ function classifyField(field) {
     if (CONSENT_RE.test(label)) return 'consent_checkbox';
     return null; // unknown checkboxes — don't tick
   }
+  // Pre-filter for the full_name ambiguity (team audit #9):
+  // "Company Name" / "User Name" / "Firm Name" contain "name" but describe the
+  // preceding noun, not a person. Skip the full_name entry in FIELD_MAP for
+  // those labels so they fall through to null or to a more specific kind.
+  const nameBelongsElsewhere = /\b(company|firm|user|account)\s+name\b/i.test(label);
   for (const m of FIELD_MAP) {
     if (m.type && m.type !== field.tag && m.type !== field.type) continue;
+    if (nameBelongsElsewhere && m.kind === 'full_name') continue;
     if (m.re.test(label)) return m.kind;
   }
   return null;

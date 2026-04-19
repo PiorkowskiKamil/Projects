@@ -280,4 +280,61 @@ export class BaseBrowserAutomation {
   async captureError(page, prefix) {
     return this.screenshotOnError(page, prefix);
   }
+
+  /**
+   * Capture PNG + HTML + structured JSON inventory for a page at a specific
+   * failure stage. Per CLAUDE.md Debugging Discipline — every ambiguous bail
+   * point in an applier should emit all three so future debugging is
+   * evidence-based, not speculation.
+   *
+   * Team-audit fix #8: unifies the previously-duplicated `captureStep2Evidence`
+   * (pracuj.js) and external-filler's inline artifact logic.
+   *
+   * @param {object} page     Puppeteer page
+   * @param {string} stage    Short tag used in filenames (e.g. 'pracuj-step2-no-submit-button')
+   * @returns {Promise<{screenshot: string|null, html: string|null, json: string|null}>}
+   */
+  async captureEvidence(page, stage = 'evidence') {
+    const stamp = Date.now();
+    const safe = String(stage).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80);
+    const base = join(ERRORS_DIR, `${safe}-${stamp}`);
+    const out = { screenshot: null, html: null, json: null };
+    try { mkdirSync(ERRORS_DIR, { recursive: true }); } catch {}
+    try { await page.screenshot({ path: `${base}.png`, fullPage: true }); out.screenshot = `${base}.png`; } catch {}
+    try {
+      const html = await page.content();
+      writeFileSync(`${base}.html`, html.slice(0, 250_000));
+      out.html = `${base}.html`;
+    } catch {}
+    try {
+      const inventory = await page.evaluate(() => {
+        const summarize = (el) => ({
+          tag: el.tagName?.toLowerCase(),
+          id: el.id || null,
+          name: el.name || null,
+          type: el.type || null,
+          role: el.getAttribute('role') || null,
+          ariaLabel: el.getAttribute('aria-label') || null,
+          ariaLabelledBy: el.getAttribute('aria-labelledby') || null,
+          dataTestid: el.getAttribute('data-testid') || el.getAttribute('data-test-id') || null,
+          className: typeof el.className === 'string' ? el.className.slice(0, 120) : null,
+          text: (el.innerText || el.value || '').trim().slice(0, 120),
+          disabled: !!el.disabled,
+          visible: el.offsetParent !== null
+        });
+        return {
+          url: location.href,
+          buttons:   Array.from(document.querySelectorAll('button')).map(summarize),
+          links:     Array.from(document.querySelectorAll('a[role="button"], a.btn, a.button')).map(summarize),
+          submits:   Array.from(document.querySelectorAll('input[type="submit"]')).map(summarize),
+          inputs:    Array.from(document.querySelectorAll('input:not([type=hidden])')).map(summarize).slice(0, 30),
+          textareas: Array.from(document.querySelectorAll('textarea')).map(summarize),
+          iframes:   Array.from(document.querySelectorAll('iframe')).map(f => ({ src: f.src, visible: f.offsetParent !== null }))
+        };
+      });
+      writeFileSync(`${base}.json`, JSON.stringify(inventory, null, 2));
+      out.json = `${base}.json`;
+    } catch {}
+    return out;
+  }
 }

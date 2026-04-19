@@ -13,6 +13,13 @@ const SOURCES = [
   'data/description-cache.json',
 ];
 
+// Directories backed up recursively (per-job artifacts kept across retries).
+// Team audit #11: cv-configs carries per-application bullet IDs + prompts that
+// are otherwise irrecoverable after disk loss.
+const SOURCE_DIRS = [
+  'data/cv-configs',
+];
+
 const BACKUPS_DIR = 'backups';
 const RETENTION = 14;
 
@@ -30,6 +37,17 @@ for (const src of SOURCES) {
   fs.copyFileSync(src, dest);
   console.log(`[backup] copied: ${src} -> ${dest}`);
   copied++;
+}
+for (const srcDir of SOURCE_DIRS) {
+  if (!fs.existsSync(srcDir)) {
+    console.warn(`[backup] skip (missing dir): ${srcDir}`);
+    continue;
+  }
+  const dest = path.join(destDir, path.basename(srcDir));
+  fs.cpSync(srcDir, dest, { recursive: true });
+  const fileCount = fs.readdirSync(srcDir).length;
+  console.log(`[backup] copied dir: ${srcDir} -> ${dest} (${fileCount} files)`);
+  copied += fileCount;
 }
 console.log(`[backup] wrote ${copied} file(s) to ${destDir}`);
 

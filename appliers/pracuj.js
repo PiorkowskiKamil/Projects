@@ -322,8 +322,14 @@ export class PracujApplier extends BaseApplier {
         const host = location.hostname;
         if (host === 'dziekujemy.pracuj.pl') return { yes: true, reason: 'dziekujemy-host' };
         if (!host.endsWith('pracuj.pl')) return { yes: false };
+        // Fixes (team audit #2 + #6):
+        //  - Narrow "Udało się zaaplikować" to require a scope marker ("na to
+        //    stanowisko" / "do tej oferty" / end-of-sentence) so a gamification
+        //    banner like "Udało się zaaplikować do 12 ofert w tym miesiącu!"
+        //    on a regular www.pracuj.pl page does NOT false-fire.
+        //  - Allow "Aplikacja wysłana" without "została" (A/B copy variant).
         const text = document.body?.innerText || '';
-        const re = /Udało się zaaplikować|Aplikacja została wysłana|Twoje CV zostało wysłane/i;
+        const re = /Udało się zaaplikować(?:\s+(?:na to stanowisko|do tej oferty)\b|[.!]?\s*(?:\n|$))|Aplikacja (?:została )?wysłana\b|Twoje CV zostało wysłane\b/i;
         const m = text.match(re);
         return m ? { yes: true, reason: 'confirmation-text:' + String(m[0]).slice(0, 40) } : { yes: false };
       } catch { return { yes: false }; }
@@ -411,7 +417,51 @@ export class PracujApplier extends BaseApplier {
           }
         );
       }
-      // Anything else is a real failure — raise so orchestrator doesn't mark success.
+      // Fix (team audit #7): explicit status → errorType mapping instead of a
+      // catch-all `external` non-retryable. Previously any external-filler bail
+      // was treated the same, losing the retry opportunity on transient DOM
+      // races (`no_submit_button`) and hiding CAPTCHA as a distinct cause.
+      if (result.status === 'captcha_bail') {
+        throw new ApplyError(
+          `External ATS CAPTCHA at ${result.externalUrl}`,
+          {
+            portal: this.portal,
+            retryable: false,
+            requiresHuman: true,
+            errorType: 'captcha',
+            screenshot: result.screenshot
+          }
+        );
+      }
+      if (result.status === 'no_submit_button') {
+        // Transient — ATS may have been mid-navigation when we scanned. Worth a retry.
+        throw new ApplyError(
+          `External form had no Submit button (url=${result.externalUrl})`,
+          {
+            portal: this.portal,
+            retryable: true,
+            requiresHuman: false,
+            errorType: 'network',
+            screenshot: result.screenshot
+          }
+        );
+      }
+      if (result.status === 'partial_fill' || result.status === 'filled_awaiting_review') {
+        // Required fields we couldn't confidently fill OR auto-submit disabled.
+        // Not a portal fault; not retryable without human input.
+        throw new ApplyError(
+          `External form incomplete (status=${result.status}, url=${result.externalUrl})`,
+          {
+            portal: this.portal,
+            retryable: false,
+            requiresHuman: true,
+            errorType: 'external',
+            screenshot: result.screenshot,
+            externalUrl: result.externalUrl
+          }
+        );
+      }
+      // Anything truly unknown — classify as external non-retryable and surface status.
       throw new ApplyError(
         `External-form filler bailed with status=${result.status} (url=${result.externalUrl})`,
         {
@@ -457,50 +507,14 @@ export class PracujApplier extends BaseApplier {
    * inventory of every button/link/input so a future debugging pass has
    * enough to work with. Non-fatal — returns whatever it managed to write.
    */
+  /**
+   * Pracuj-scoped wrapper around BaseApplier.captureEvidence (team audit #8).
+   * Prepends "pracuj-" to the stage tag for grepability; otherwise identical.
+   */
   async captureStep2Evidence(page, stage = 'step2') {
-    const stamp = Date.now();
-    const safeStage = String(stage).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 60);
-    const base = `/Users/nagato98/code/PiorkowskiKamil/Projects/data/errors/pracuj-${safeStage}-${stamp}`;
-    const screenshot = `${base}.png`;
-    const html = `${base}.html`;
-    const json = `${base}.json`;
-    try { await page.screenshot({ path: screenshot, fullPage: true }); } catch {}
-    try {
-      const fs = await import('fs');
-      const page_html = await page.content();
-      fs.writeFileSync(html, page_html.slice(0, 250_000));
-    } catch {}
-    try {
-      const fs = await import('fs');
-      const inventory = await page.evaluate(() => {
-        const summarize = (el) => ({
-          tag: el.tagName?.toLowerCase(),
-          id: el.id || null,
-          name: el.name || null,
-          type: el.type || null,
-          role: el.getAttribute('role') || null,
-          ariaLabel: el.getAttribute('aria-label') || null,
-          ariaLabelledBy: el.getAttribute('aria-labelledby') || null,
-          dataTestid: el.getAttribute('data-testid') || el.getAttribute('data-test-id') || null,
-          className: typeof el.className === 'string' ? el.className.slice(0, 120) : null,
-          text: (el.innerText || el.value || '').trim().slice(0, 120),
-          disabled: !!el.disabled,
-          visible: el.offsetParent !== null
-        });
-        return {
-          url: location.href,
-          buttons:   Array.from(document.querySelectorAll('button')).map(summarize),
-          links:     Array.from(document.querySelectorAll('a[role="button"], a.btn, a.button')).map(summarize),
-          submits:   Array.from(document.querySelectorAll('input[type="submit"]')).map(summarize),
-          inputs:    Array.from(document.querySelectorAll('input:not([type=hidden])')).map(summarize).slice(0, 30),
-          textareas: Array.from(document.querySelectorAll('textarea')).map(summarize),
-          iframes:   Array.from(document.querySelectorAll('iframe')).map(f => ({ src: f.src, visible: f.offsetParent !== null }))
-        };
-      });
-      fs.writeFileSync(json, JSON.stringify(inventory, null, 2));
-    } catch {}
-    console.log(`[pracuj] ${stage} evidence captured: ${screenshot}, ${html}, ${json}`);
-    return { screenshot, html, json };
+    const result = await this.captureEvidence(page, `pracuj-${stage}`);
+    console.log(`[pracuj] ${stage} evidence captured: ${result.screenshot}, ${result.html}, ${result.json}`);
+    return result;
   }
 
   async verifySubmission(page) {

@@ -17,7 +17,10 @@ export function cleanupOldScreenshots(dir, maxAgeDays = 7) {
     const files = readdirSync(dir);
     const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
     for (const file of files) {
-      if (!file.endsWith('.png')) continue;
+      // Include .html + .json alongside .png (team audit #4). Debugging
+      // Discipline writes all three as a sibling set per failure, and
+      // previously the HTML + JSON leaked forever while the PNG was swept.
+      if (!/\.(png|html|json)$/.test(file)) continue;
       const filepath = join(dir, file);
       try {
         const stat = statSync(filepath);
