@@ -146,3 +146,45 @@ Swallowed errors with no logging. When the cache fails to write, we'll never kno
 | Narrating comments | ✗ AI slop |
 
 Not signing off. Engineer: fix BUGs 1–3 and slop issues, then re-signal.
+
+---
+
+## 2026-04-18 — validator — Phase 5 review (COMPANY SIZE filter UI)
+
+**VERDICT: PASS**
+
+### Diff review
+
+`index.html` (+11 lines): new `filter-group` div with title "Company Size", `id="filterCompanySize"`, 5 checkbox rows (`very_small/small/medium/big/unknown`). Placed between Employer Rating and Sort By (lines 132–141 — confirmed by reading file). `data-count` keys use `size-<bucket>` prefix. Clean, no extra markup.
+
+`js/filters.js` (+6 lines across 5 locations):
+- **Predicate** (`line 47`): `if (companySizes.length && !companySizes.includes(job.companySize || 'unknown')) return false;` — fallback to `'unknown'` for unpopulated jobs ✓
+- **Count computation** (`line 103`): `counts['size-' + (j.companySize || 'unknown')]` — same fallback ✓
+- **Active label** (`line 143`): `s.replace('_', ' ')` — renders "very small" cleanly ✓
+- **Persistence** (`line 192`): `companySizes: getCheckedValues('filterCompanySize')` ✓
+- **Restore** (`line 208`): added to `applyFilterStateNoRender` for-of loop ✓
+
+Pattern is identical to `filterStatus` / `filterType`. No AI slop (no comments, no abstractions, no dead code).
+
+### Functional test
+
+Puppeteer via `scripts/ui-test-harness.js`:
+
+| Check | Result |
+|---|---|
+| Company Size group visible between Employer Rating and Sort By | ✓ |
+| All 5 checkboxes present (very_small/small/medium/big/unknown) | ✓ |
+| Counts populated — big:161, small:139, medium:82, very_small:141, unknown:36 | ✓ |
+| Filter "unknown" (36 < 50): rendered rows = 36 exactly | ✓ |
+| Filter "medium" (82 > 50): rendered rows = 50 (pagination) | ✓ |
+| OR: unknown+medium (118 > 50): rendered rows = 50 | ✓ |
+| Uncheck all: back to original count | ✓ |
+| Source filter cross-update: size-big count decrements, no NaN | ✓ |
+
+### Regression
+
+640/640 green ✓
+
+### AI slop
+
+None. 6 lines across 5 insertion points — each is a one-liner following existing pattern exactly. No comments added, no abstractions introduced.

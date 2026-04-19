@@ -41,3 +41,4 @@ data/CV_*.md
 # Tracked project assets (kept intentionally):
 # data/mock-jobs.json, data/mock-jobs.js, data/source-logos.js,
 # data/skill-clusters.json, data/search-keywords.json
+data/cv-configs/
