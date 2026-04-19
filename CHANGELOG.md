@@ -15,6 +15,7 @@ All notable changes to AI Job Hunter are documented here.
 
 ### Added
 - `tests/pracuj-applier-popup.test.js` — regression coverage for popup → `_externalTakeover` + screenshot persistence on `_applyResult`.
+- **Per-row auto-apply status badge** (`js/rendering.js`, `js/autoapply.js`, `styles.css`) — green "Applied" tag on jobs we've successfully auto-submitted, amber "Manual apply" tag on jobs that bailed to the human (external redirects, registration walls, human-review flags). Tooltip surfaces the external URL and/or failure reason. Shown on both the table row and the kanban card. Derived from `applyQueue` + `applyLog`; no extra API call.
 
 ## [1.2.0] - 2026-04-13
 

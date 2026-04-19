@@ -23,6 +23,42 @@ async function loadApplyQueue() {
   } catch { /* ignore */ }
 
   renderAutoApply();
+  // Re-render the job list so the auto-applied / manual-apply badges reflect
+  // the latest queue + log state.
+  if (typeof render === 'function') render();
+}
+
+// Returns the auto-apply status of a given jobId.
+// - 'applied'  : successfully auto-submitted by us (queue state=success or log has success)
+// - 'manual'   : attempted but requires user to finish (external redirect, registration wall,
+//                or human-review required)
+// - null       : not attempted or still in flight
+// Used by rendering.js to show a per-row badge.
+function getAutoApplyStatus(jobId) {
+  const item = (applyQueue || []).find(q => q.jobId === jobId);
+  if (item) {
+    if (item.state === 'success') {
+      return { status: 'applied', at: item.appliedAt, screenshot: item.submitConfirmationScreenshot };
+    }
+    if (item.state === 'requires_registration' || item.state === 'requires_human_review') {
+      return { status: 'manual', externalUrl: item.externalUrl, reason: item.error };
+    }
+    if (item.state === 'failed' && (item.errorType === 'requires_human_review' || item.errorType === 'requires_registration')) {
+      return { status: 'manual', externalUrl: item.externalUrl, reason: item.error };
+    }
+    // `failed` with an externalUrl + "redirects to external site" copy from our bail path
+    if (item.state === 'failed' && item.error && /apply manually|requires registration|requires_human_review/i.test(item.error)) {
+      return { status: 'manual', externalUrl: item.externalUrl, reason: item.error };
+    }
+  }
+  const logged = (applyLog || []).find(l => l.jobId === jobId);
+  if (logged) {
+    if (logged.result === 'success') return { status: 'applied', at: logged.appliedAt };
+    if (logged.errorType === 'requires_human_review' || logged.errorType === 'requires_registration') {
+      return { status: 'manual', reason: logged.error };
+    }
+  }
+  return null;
 }
 
 function renderAutoApply() {

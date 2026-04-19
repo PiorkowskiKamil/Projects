@@ -148,12 +148,18 @@ function renderJobs(filtered) {
 
     const genBadges = (job.generatedCV ? '<span class="gen-indicator" title="CV generated">CV</span>' : '') +
                       (job.coverLetter ? '<span class="gen-indicator" title="CL generated">CL</span>' : '');
+    const applyStatus = typeof getAutoApplyStatus === 'function' ? getAutoApplyStatus(job.id) : null;
+    const applyBadge = applyStatus
+      ? (applyStatus.status === 'applied'
+          ? `<span class="apply-badge apply-badge-applied" title="Auto-applied${applyStatus.at ? ' ' + new Date(applyStatus.at).toLocaleString() : ''}">\u2713 Applied</span>`
+          : `<span class="apply-badge apply-badge-manual" title="${esc(applyStatus.reason || 'Needs manual apply')}${applyStatus.externalUrl ? ' — ' + esc(applyStatus.externalUrl) : ''}">\u26A0 Manual apply</span>`)
+      : '';
     const safeGwUrl = safeHttpUrl(job.goworkUrl);
 
     return `<tr data-id="${job.id}" class="${isExpired ? 'row-expired' : ''} ${boosted ? 'row-boosted' : ''}">
       <td class="col-score"><span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span></td>
       <td class="col-title">
-        <span class="job-title" data-action="open-modal" data-id="${esc(job.id)}">${highlight(job.title, searchQuery)}</span>${genBadges}
+        <span class="job-title" data-action="open-modal" data-id="${esc(job.id)}">${highlight(job.title, searchQuery)}</span>${genBadges}${applyBadge}
         ${topSkills.length ? `<div class="inline-skills">${topSkills.map(s => `<span class="inline-skill">${esc(s)}</span>`).join('')}</div>` : ''}
       </td>
       <td class="col-company">${safeGwUrl ? `<a href="${esc(safeGwUrl)}" target="_blank" rel="noopener">${highlight(job.company, searchQuery)}</a>` : highlight(job.company, searchQuery)}${boosted ? '<span class="boost-badge" title="Boosted company">&#9733;</span>' : ''}${job.isOutsourcing ? `<span class="outsourcing-badge" title="Likely outsourcing/staffing firm (${esc(job.outsourcingConfidence)}: ${esc(job.outsourcingReason)})">OUT</span>` : ''}${job.goworkRating
@@ -287,11 +293,18 @@ function renderKanban(filtered) {
       <div class="kanban-cards">${colJobs.length === 0 ? '<div class="kanban-empty">No jobs</div>' : colJobs.map(job => {
           const ms = job.matchScore || 0;
           const salary = formatSalaryK(job.salaryMin, job.salaryMax) || '';
+          const kApplyStatus = typeof getAutoApplyStatus === 'function' ? getAutoApplyStatus(job.id) : null;
+          const kApplyBadge = kApplyStatus
+            ? (kApplyStatus.status === 'applied'
+                ? `<span class="apply-badge apply-badge-applied" title="Auto-applied">\u2713 Applied</span>`
+                : `<span class="apply-badge apply-badge-manual" title="${esc(kApplyStatus.reason || 'Needs manual apply')}">\u26A0 Manual</span>`)
+            : '';
           return `<div class="kanban-card" draggable="true"
             data-action="open-modal" data-id="${esc(job.id)}" data-drag-id="${esc(job.id)}">
             <div class="kanban-card-top">
               <span class="score-pill" style="${scoreGradient(ms)}" title="${esc(scoreTooltip(job))}">${ms}%</span>
               ${salary ? `<span class="kanban-salary">${salary}</span>` : ''}
+              ${kApplyBadge}
             </div>
             <div class="kanban-card-title">${esc(job.title)}</div>
             <div class="kanban-card-company">${esc(job.company)}</div>
