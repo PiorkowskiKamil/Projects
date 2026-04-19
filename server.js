@@ -288,7 +288,7 @@ app.get('/api/health', (req, res) => {
     lastScrapeRun,
     jobCount,
     dataSize,
-    apiKeyConfigured: !!process.env.ANTHROPIC_API_KEY
+    apiKeyConfigured: !!anthropic
   });
 });
 
