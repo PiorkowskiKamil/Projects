@@ -8,13 +8,14 @@
   <script>const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t;</script>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
 </head>
 <body>
   <!-- Sidebar navigation -->
   <aside class="sidebar" id="sidebar">
-    <div class="sidebar-logo"><span style="color:#f59e0b;font-weight:800;font-family:'Manrope',sans-serif">AI Job Hunter</span><span style="display:block;font-size:11px;color:#888;font-weight:400;font-family:'Manrope',sans-serif">Stitch UI</span></div>
+    <div class="sidebar-logo"><span class="logo-title" style="color:#f59e0b">AI Job Hunter</span><span class="logo-subtitle">Stitch UI</span></div>
     <nav class="sidebar-nav">
       <button class="sidebar-item active" data-tab="jobs"><span class="material-symbols-outlined">work</span>Jobs</button>
       <button class="sidebar-item" data-tab="apply"><span class="material-symbols-outlined">bolt</span>Auto Apply</button>
@@ -46,7 +47,7 @@
     <span id="apiKeyBannerStatus" class="api-key-banner__status" aria-live="polite"></span>
   </div>
 
-  <header style="background: rgba(14, 14, 14, 0.7); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);">
+  <header>
     <div class="header-top">
       <div class="search-bar">
         <input type="text" id="searchInput" placeholder="Filter jobs, companies, skills...">
@@ -409,7 +410,7 @@
 
     <!-- Trends tab -->
     <section id="trendsTab" class="tab-content">
-      <div class="trends-container">
+      <div class="trends-container animate-in">
         <h2 class="section-title">AI Skills Trends — Warsaw</h2>
         <p class="section-desc">Most in-demand skills across all job listings, and how they compare.</p>
         <div id="trendsContent"></div>
@@ -446,7 +447,7 @@
     </section>
 
     <!-- Skills tab -->
-    <section id="skillsTab" class="tab-content">
+    <section id="skillsTab" class="tab-content animate-in">
       <h2 class="section-title">Skill Gap Analysis</h2>
       <p class="section-desc">Compare your profile skills against what the market demands. Identify strengths, gaps, and learning priorities.</p>
       <div id="skillGapContent"></div>
@@ -693,5 +694,18 @@
   <script src="js/scrape.js"></script>
   <script src="js/autoapply.js"></script>
   <script src="js/init.js"></script>
+  <script>
+(function() {
+  var io = new IntersectionObserver(function(entries) {
+    entries.forEach(function(e) {
+      if (e.isIntersecting) {
+        e.target.classList.add('is-visible');
+        io.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0.1 });
+  document.querySelectorAll('.animate-in').forEach(function(el) { io.observe(el); });
+})();
+  </script>
 </body>
 </html>
