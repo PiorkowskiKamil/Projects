@@ -70,6 +70,28 @@ The validator in `agents/validator.js` is a synchronous pre-filter — it runs b
 - SSE for real-time progress (scraping, applying)
 - Error handling: try-catch with graceful degradation, never crash the server
 
+## Debugging Discipline — Screenshot Every Failure
+
+Every failure in an applier or external-filler **must** leave a visual + DOM artifact. No exceptions. Throwing an `ApplyError` without a screenshot is a bug.
+
+### Rules
+
+1. **Every `throw new ApplyError(...)` in `appliers/*.js` takes a screenshot first.** The `ApplyError` constructor takes a `screenshot` field — populate it via `await this.screenshotOnError(page, '<stage>-<reason>')` (from `BaseApplier`) before throwing. Never throw without one.
+2. **On any ambiguous decision** (e.g. "Could not find Submit button", "Button disabled", "Unexpected page state"), **also dump the relevant DOM region** — not just a screenshot. Minimum artifacts per failure:
+   - `data/errors/<portal>-<stage>-<jobId>-<ts>.png` — visual snapshot
+   - `data/errors/<portal>-<stage>-<jobId>-<ts>.html` — `outerHTML` of the modal/form container (not the full page — keeps files small)
+   - `data/errors/<portal>-<stage>-<jobId>-<ts>.json` — structured diagnostic: every `<button>`, `<input>`, `<select>` in the active region with its text, aria-label, name, id, type, disabled state, visible state
+3. **When an applier's text-matching search fails** (e.g. `btns.find(...)` returns undefined), do not silently throw "not found" — first dump **all** candidate elements so future debugging is evidence-based, not speculation. This was the root cause of the 2026-04-18 pracuj step-2 failure: we had the error text but zero DOM evidence, which led to guesswork.
+4. **`base.js:captureError()` already exists** but only fires for *unhandled* errors. Extend or complement with a `screenshotOnError()` that's called explicitly at every `ApplyError` throw site. Cover `ApplyError` too.
+5. **Happy-path confirmations also get a screenshot** — `submitted_external` and any success path saves a post-submit screenshot so we can verify real submissions later (needed because pracuj's "Aplikacja została wysłana" can be faked by intermediate pages).
+6. **Before writing a fix for a failure you haven't visually confirmed, stop and reproduce with instrumentation.** Speculation-driven fixes waste API budget and produce false-success regressions. Principle: *evidence before code*.
+
+## Application Defaults
+- **Salary expectation** — whenever an application form asks for preferred earnings, use the **lower bound of the job's listed salary range** (e.g. job says `18,000–21,000 PLN` → answer `18,000 PLN`). If the job has no range, fall back to `profile.minSalary`. Never exceed the listing's lower bound unasked.
+- **Start date / availability** — always answer **immediately / today's date**. If the form takes free text, write `od zaraz` (PL) or `Immediately` (EN). If it takes a date picker (`YYYY/MM/DD`), fill **today's date** in that format.
+- **"Tell us more about yourself" / free-text intro field** — paste the **opening paragraph of the tailored cover letter** for that job (first paragraph only, not the whole letter). If no cover letter exists yet, generate one and use its opener.
+- **Location / relocation** — Kamil will **never** relocate outside Warsaw. Remote is fine. Hybrid is fine only if the office is in Warsaw. Never write "comfortable working onsite in `<non-Warsaw city>`" (or similar) in any CV, cover letter, or form. Before generating artifacts for an onsite job outside Warsaw, flag the mismatch — those jobs are effectively off-limits. Acceptable phrasings: "open to remote work" / "based in Warsaw, open to remote or Warsaw-based hybrid".
+
 ## Agent Teams
 
 This project uses **Claude Code Agent Teams** (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: 1` is enabled). There is a **single permanent team** — `ai-job-hunter` — defined in `.claude/team.md`. The main Claude session is the orchestrator; it dispatches work to teammates and never does domain work itself. Use the team for any bug hunt, QA sweep, feature build, or regression investigation.

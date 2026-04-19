@@ -96,8 +96,11 @@ export function canApplyToday(data) {
 
 const backoffDelay = (attempt) => Math.min(2000 * Math.pow(2, attempt), 30000);
 
-// Non-retryable error types — these should never be retried
-const NON_RETRYABLE_TYPES = new Set(['captcha', 'auth', 'duplicate', '2fa']);
+// Non-retryable error types — these should never be retried.
+// requires_registration parks the job in a "needs manual registration" state
+// until the user opens a visible browser, registers, and clicks "Resume" (V1).
+// V2 will auto-register via per-ATS credentials + Gmail IMAP for email confirmation.
+const NON_RETRYABLE_TYPES = new Set(['captcha', 'auth', 'duplicate', '2fa', 'requires_registration', 'external', 'expired']);
 
 // ── Queue CRUD operations ─────────────────────────────────────
 
@@ -517,6 +520,9 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         const errorType = isApplyError ? err.errorType : 'unknown';
         const screenshot = isApplyError ? err.screenshot : null;
         const requiresHuman = isApplyError ? err.requiresHuman : false;
+        const externalUrl = isApplyError ? err.externalUrl : null;
+        const atsFamily = isApplyError ? err.atsFamily : null;
+        const htmlSnapshot = isApplyError ? err.htmlSnapshot : null;
 
         const freshData = loadQueue();
         const freshItem = freshData.queue.find(q => q.jobId === item.jobId);
@@ -524,7 +530,10 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
 
         // Non-retryable error types should never be retried regardless of the retryable flag
         const shouldRetry = retryable && retryCount < 5 && !NON_RETRYABLE_TYPES.has(errorType);
-        const newState = shouldRetry ? 'approved' : 'failed';
+        // requires_registration: special terminal-ish state — Kamil must complete manually.
+        const newState = errorType === 'requires_registration'
+          ? 'requires_registration'
+          : (shouldRetry ? 'approved' : 'failed');
 
         if (shouldRetry) {
           const delay = backoffDelay(retryCount - 1);
@@ -532,11 +541,19 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           await new Promise(r => setTimeout(r, delay));
         }
 
-        await updateQueueItemLocked(item.jobId, {
-          state: newState,
-          error: err.message,
-          retryCount
-        });
+        const updates = { state: newState, error: err.message, retryCount };
+        if (errorType === 'requires_registration') {
+          // Carry metadata so the UI's "Pending registration" section can show everything
+          // and the resume endpoint can reopen the correct external URL.
+          Object.assign(updates, {
+            externalUrl,
+            atsFamily,
+            registrationScreenshot: screenshot,
+            htmlSnapshot,
+            detectedAt: new Date().toISOString()
+          });
+        }
+        await updateQueueItemLocked(item.jobId, updates);
 
         emitSSE({
           type: 'failed', jobId: item.jobId, portal: item.portal,
@@ -554,8 +571,8 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           error: err.message, errorType, screenshot, duration
         });
 
-        // Update circuit breaker (skip for config/auth issues that aren't portal faults)
-        const isPortalFault = !['auth', 'duplicate'].includes(errorType);
+        // Update circuit breaker (skip for config/auth/external issues that aren't portal faults)
+        const isPortalFault = !['auth', 'duplicate', 'requires_registration', 'external', 'expired'].includes(errorType);
         if (isPortalFault) {
           const updatedCircuit = recordCircuitFailure(item.portal);
           if (updatedCircuit.blockedUntil > Date.now()) {

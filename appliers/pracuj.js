@@ -1,5 +1,9 @@
 // Pracuj.pl applier — leverages existing Puppeteer+stealth infrastructure
 import { BaseApplier, ApplyError } from './base.js';
+import { fillAndMaybeSubmit } from './external-filler.js';
+import { mkdirSync, readFileSync, existsSync } from 'fs';
+import { dirname, resolve, isAbsolute } from 'path';
+import { fileURLToPath } from 'url';
 
 export class PracujApplier extends BaseApplier {
   constructor(portal, credentials, browser) {
@@ -16,6 +20,52 @@ export class PracujApplier extends BaseApplier {
   }
 
   getPortalHomeUrl() { return 'https://www.pracuj.pl/'; }
+
+  // Override the base apply() so that when fillApplication triggers an external
+  // takeover (Kontynuuj aplikowanie → employer portal), we skip the base flow's
+  // pracuj-specific uploadCV/verifySubmission and use the external filler's
+  // own confirmation instead.
+  async apply(queueItem) {
+    const page = await this.browser.newPage();
+    try {
+      await this.setupPage(page);
+      const prefetch = await this.prefetchWithFirecrawl(queueItem.jobUrl || queueItem.url || '');
+      if (prefetch.success && prefetch.formFields?.length) {
+        queueItem._prefetchedFormFields = prefetch.formFields;
+      }
+      await this.login(page);
+      await this.navigateToJob(page, queueItem);
+      await this.fillApplication(page, queueItem);
+
+      // External takeover path: external-filler did/will do everything
+      if (this._externalTakeover) {
+        await this.submitApplication(page);
+        if (this._applyResult) return { success: true, ...this._applyResult };
+        // submitApplication should have either set _applyResult or thrown; defensive
+        return { success: true, confirmation: 'submitted_external_unknown' };
+      }
+
+      // Normal pracuj-internal path
+      if (queueItem.cvPdfPath) await this.uploadCV(page, queueItem.cvPdfPath);
+      if (queueItem.testMode) {
+        console.log('[pracuj] TEST MODE — stopping before submit');
+        return { success: true, confirmation: 'test_mode_ok' };
+      }
+      await this.submitApplication(page);
+      const confirmation = await this.verifySubmission(page);
+      return { success: true, confirmation };
+    } catch (err) {
+      if (err instanceof ApplyError) throw err;
+      const screenshot = await this.captureError(page, queueItem.jobId);
+      throw new ApplyError(err.message, {
+        portal: this.portal,
+        screenshot,
+        retryable: true
+      });
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
 
   async login(page) {
     // 1. Try persistent profile with longer timeout for Cloudflare
@@ -94,6 +144,10 @@ export class PracujApplier extends BaseApplier {
   }
 
   async fillApplication(page, queueItem) {
+    // Stash queue item for potential external-filler handoff in submitApplication
+    this._currentQueueItem = queueItem;
+    this._externalTakeover = null;
+    this._applyResult = null;
     // Wait for Aplikuj button to appear (SPA loads it asynchronously)
     try {
       await page.waitForFunction(() => {
@@ -186,8 +240,12 @@ export class PracujApplier extends BaseApplier {
     });
     console.log('[pracuj] Consent checkboxes checked');
 
-    // Pracuj multi-step: click "Kontynuuj aplikowanie" if present (step 1 → step 2)
+    // Pracuj multi-step: click "Kontynuuj aplikowanie" if present.
+    // IMPORTANT: For many listings this button redirects to the employer's
+    // external ATS (Traffit/Workable/etc.), not to pracuj step 2. After the
+    // click we must check URL and delegate if we've been kicked out.
     await this.humanDelay(1000, 2000);
+    const urlBeforeContinue = page.url();
     const continued = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button'));
       const btn = btns.find(b => {
@@ -198,9 +256,22 @@ export class PracujApplier extends BaseApplier {
       return false;
     });
     if (continued) {
-      console.log('[pracuj] Clicked "Kontynuuj aplikowanie" — advancing to next step');
-      await this.humanDelay(2000, 3000);
-      // Check more consent checkboxes on step 2
+      console.log('[pracuj] Clicked "Kontynuuj aplikowanie"');
+      // Give the click time to navigate (external redirect can take longer than internal step)
+      try {
+        await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 8000 });
+      } catch { /* no navigation — internal step 2 */ }
+      await this.humanDelay(1500, 2500);
+
+      const urlAfter = page.url();
+      if (this.isExternalRedirect(urlAfter, this.portalDomain)) {
+        console.log(`[pracuj] Redirected externally to ${urlAfter} — delegating to external-filler`);
+        // Signal to caller: pracuj did its part, external-filler takes over.
+        this._externalTakeover = { url: urlAfter, urlBeforeContinue };
+        return;
+      }
+      console.log('[pracuj] Continued to internal pracuj step 2');
+      // Step 2 consent boxes
       await page.evaluate(() => {
         document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
           if (!cb.checked) {
@@ -235,16 +306,95 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Submitting application...');
     await this.humanDelay(500, 1000);
 
-    // Check if "Kontynuuj aplikowanie" already submitted (we're on confirmation page)
-    const alreadyDone = await page.evaluate(() => {
-      const text = document.body?.innerText?.toLowerCase() || '';
-      return text.includes('pokaż więcej ofert') || text.includes('aplikacja została') ||
-             text.includes('twoje cv zostało') || text.includes('wysłano') ||
-             text.includes('dziękujemy');
-    });
-    if (alreadyDone) {
-      console.log('[pracuj] Application already submitted via "Kontynuuj aplikowanie"');
-      return;
+    // If fillApplication flagged an external takeover, hand off to the generic
+    // external filler now. This replaces the old false-positive "wysłano/dziękujemy"
+    // substring check which fired on arbitrary employer pages.
+    if (this._externalTakeover) {
+      const { url } = this._externalTakeover;
+      const queueItem = this._currentQueueItem || {};
+      const __dirname = dirname(fileURLToPath(import.meta.url));
+      const projectRoot = resolve(__dirname, '..');
+      const screenshotDir = resolve(projectRoot, 'data', 'errors');
+      mkdirSync(screenshotDir, { recursive: true });
+
+      // Load profile from disk (not carried on queue item)
+      let profile = {};
+      try {
+        const profilePath = resolve(projectRoot, 'data', 'profile.json');
+        if (existsSync(profilePath)) profile = JSON.parse(readFileSync(profilePath, 'utf8'));
+      } catch (e) { console.warn('[pracuj] profile load failed:', e.message); }
+
+      // Load job from jobs.json for salary / title context
+      let job = { title: queueItem.jobTitle || '', company: queueItem.jobCompany || '' };
+      try {
+        const jobsPath = resolve(projectRoot, 'data', 'jobs.json');
+        if (existsSync(jobsPath) && queueItem.jobId) {
+          const all = JSON.parse(readFileSync(jobsPath, 'utf8'));
+          const found = (all.jobs || []).find(j => j.id === queueItem.jobId);
+          if (found) job = found;
+        }
+      } catch (e) { console.warn('[pracuj] job load failed:', e.message); }
+
+      const cvRel = queueItem.cvPdfPath;
+      const cvPdfPath = cvRel ? (isAbsolute(cvRel) ? cvRel : resolve(projectRoot, cvRel)) : null;
+      const coverLetterText = queueItem.coverLetter || '';
+
+      console.log(`[pracuj] External takeover — filling ${url}`);
+      const result = await fillAndMaybeSubmit({
+        page,
+        queueItem: queueItem || {},
+        profile: profile || {},
+        job: job || {},
+        cvPdfPath,
+        coverLetterText,
+        screenshotDir,
+        autoSubmit: true
+      });
+      console.log(`[pracuj] External filler result: ${result.status}`, {
+        filled: result.fieldsFilled?.length,
+        skipped: result.fieldsSkipped?.length,
+        requiredUnfilled: result.requiredUnfilled?.length,
+        consent: `${result.consentTicked}/${result.consentTotal}`,
+        url: result.externalUrl
+      });
+
+      if (result.status === 'submitted') {
+        // Stash for orchestrator via applier.apply() return value.
+        this._applyResult = { confirmation: `submitted_external (${result.externalUrl})` };
+        return;
+      }
+      if (result.status === 'submitted_no_confirmation') {
+        this._applyResult = { confirmation: `submitted_external_unverified (${result.externalUrl})` };
+        return;
+      }
+      if (result.status === 'requires_registration') {
+        // Registration wall — bail cleanly, carry metadata for the UI + resume flow.
+        throw new ApplyError(
+          `External ATS requires registration (url=${result.externalUrl}, ats=${result.atsFamily})`,
+          {
+            portal: this.portal,
+            retryable: false,
+            requiresHuman: true,
+            errorType: 'requires_registration',
+            screenshot: result.screenshot,
+            externalUrl: result.externalUrl,
+            atsFamily: result.atsFamily,
+            htmlSnapshot: result.htmlSnapshot,
+            evidence: result.evidence
+          }
+        );
+      }
+      // Anything else is a real failure — raise so orchestrator doesn't mark success.
+      throw new ApplyError(
+        `External-form filler bailed with status=${result.status} (url=${result.externalUrl})`,
+        {
+          portal: this.portal,
+          retryable: false,
+          requiresHuman: true,
+          errorType: 'external',
+          screenshot: result.screenshot
+        }
+      );
     }
 
     const submitted = await page.evaluate(() => {

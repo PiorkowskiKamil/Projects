@@ -42,6 +42,11 @@ export class ApplyError extends Error {
     this.retryable = details.retryable ?? false;
     this.requiresHuman = details.requiresHuman ?? false;
     this.errorType = details.errorType || 'unknown';
+    // Optional metadata carried to the orchestrator / queue (e.g. requires_registration path).
+    this.externalUrl = details.externalUrl || null;
+    this.atsFamily = details.atsFamily || null;
+    this.htmlSnapshot = details.htmlSnapshot || null;
+    this.evidence = details.evidence || null;
   }
 }
 

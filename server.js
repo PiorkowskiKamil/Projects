@@ -3,7 +3,7 @@ import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import Anthropic from '@anthropic-ai/sdk';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync, unlinkSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync, unlinkSync, copyFileSync } from 'fs';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
@@ -15,7 +15,7 @@ import { atomicWriteSync, atomicWriteJsonSync } from './lib/atomic-write.js';
 import { getPuppeteer, launchForPdf, launchForScraping, launchForLogin, launchWithProfile, PDF_OPTIONS, DEFAULT_USER_AGENT } from './lib/browser.js';
 import {
   EXPERIENCE_TRANSFORMATION_PROMPT,
-  buildCVSystemPrompt, parseCVOutput, cvTextToHtml
+  buildCVSystemPrompt, parseCVOutput
 } from './lib/cv-templates.js';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { runScrape, addScrapeSSEClient, normalizeSalary } from './scrape.js';
@@ -28,14 +28,16 @@ import {
 } from './lib/credential-vault.js';
 import {
   buildJobContext, buildProfileContext, rateCVText,
-  generatePDF, generateCLPdf,
-  generateCoverLetter, generateCV, generateInterviewPrep
+  generateCLPdf,
+  generateCoverLetter, generateInterviewPrep
 } from './lib/ai-pipeline.js';
 import {
   loadWebhookConfig, saveWebhookConfig, sendDiscordWebhook,
   processWebhookQueue, enqueueWebhook
 } from './lib/webhooks.js';
-import { runCVTeam } from './agents/cv-team.js';
+import { generateCv, generateMasterCv } from './lib/cv-pipeline.js';
+import { openForRegistration, getSession, closeSession, listSessions } from './lib/registration-manager.js';
+import { fillAndMaybeSubmit } from './appliers/external-filler.js';
 import {
   loadQueue, saveQueue, addToQueue, updateQueueItem, removeFromQueue,
   approveItem, rejectItem, canApplyToday, getLog,
@@ -46,7 +48,7 @@ import { fetchPage } from './scrapers/firecrawl-client.js';
 
 const execFileAsync = promisify(execFile);
 
-const anthropic = process.env.ANTHROPIC_API_KEY
+let anthropic = process.env.ANTHROPIC_API_KEY
   ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
   : null;
 
@@ -288,6 +290,23 @@ app.get('/api/health', (req, res) => {
     dataSize,
     apiKeyConfigured: !!process.env.ANTHROPIC_API_KEY
   });
+});
+
+// ── API: Anthropic API key (in-memory, runtime only) ─────────
+app.post('/api/anthropic-key', generalLimiter, (req, res) => {
+  const { apiKey } = req.body || {};
+  if (typeof apiKey !== 'string' || apiKey.trim().length < 10) {
+    return res.status(400).json({ error: 'apiKey required', code: 'VALIDATION_ERROR' });
+  }
+  const trimmed = apiKey.trim();
+  try {
+    anthropic = new Anthropic({ apiKey: trimmed });
+    process.env.ANTHROPIC_API_KEY = trimmed;
+    console.log('[anthropic-key] API key set in-memory (not persisted)');
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message, code: 'SET_FAILED' });
+  }
 });
 
 // ── API: Profile (server-side storage for scoring) ───────────
@@ -823,14 +842,21 @@ app.post('/api/generate-cover-letter', aiLimiter, async (req, res) => {
 // ── AI: Generate CV ───────────────────────────────────────────
 app.post('/api/generate-cv', aiLimiter, async (req, res) => {
   if (!anthropic) return res.status(503).json({ error: 'AI features require an API key. Set ANTHROPIC_API_KEY in .env', code: 'AI_UNAVAILABLE' });
-  const { profile, job, format = 'chronological', language = 'en' } = req.body;
+  const { profile, job, language = 'en' } = req.body;
   if (!profile || !job) return res.status(400).json({ error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
   try {
-    const result = await generateCV(anthropic, MODELS, profile, job, language);
-    res.json({ ...result, format });
+    const jobId = job.id || `adhoc-${Date.now()}`;
+    const gen = await generateCv({ anthropic, profile, job, language, jobId });
+    const pdfBuffer = readFileSync(join(__dirname, gen.cvPdfPath));
+    res.json({
+      pdfPath: gen.cvPdfPath,
+      pdfBase64: pdfBuffer.toString('base64'),
+      cvConfigPath: gen.cvConfigPath,
+      filenameSuggestion: `${gen.cvConfig?.job || jobId}_CV.pdf`
+    });
   } catch (err) {
     console.error('[AI] CV generation failed:', err.message);
-    res.status(500).json({ error: 'AI generation failed: ' + err.message, code: 'AI_ERROR' });
+    res.status(500).json({ error: 'CV generation failed: ' + err.message, code: 'AI_ERROR' });
   }
 });
 
@@ -1406,6 +1432,157 @@ app.delete('/api/apply-queue/:jobId', generalLimiter, (req, res) => {
   res.json({ removed: true });
 });
 
+// ── Pending-registration flow (V1) ───────────────────────────
+// V2 TODO: per-ATS credential vault + Gmail IMAP for auto-confirm link.
+app.get('/api/apply-queue/pending-registration', (req, res) => {
+  const data = loadQueue();
+  const items = (data.queue || [])
+    .filter(q => q.state === 'requires_registration')
+    .map(q => ({
+      jobId: q.jobId,
+      jobTitle: q.jobTitle,
+      jobCompany: q.jobCompany,
+      externalUrl: q.externalUrl,
+      atsFamily: q.atsFamily,
+      registrationScreenshot: q.registrationScreenshot,
+      detectedAt: q.detectedAt,
+      cvPdfPath: q.cvPdfPath,
+      coverLetter: q.coverLetter,
+      alive: !!getSession(q.jobId)
+    }));
+  res.json({ items, activeSessions: listSessions() });
+});
+
+app.post('/api/apply-queue/:jobId/open-for-registration', generalLimiter, async (req, res) => {
+  const { jobId } = req.params;
+  const data = loadQueue();
+  const item = (data.queue || []).find(q => q.jobId === jobId);
+  if (!item) return res.status(404).json({ error: 'Job not found in queue', code: 'NOT_FOUND' });
+  if (item.state !== 'requires_registration') {
+    return res.status(409).json({ error: `Job is in state ${item.state}, not requires_registration`, code: 'WRONG_STATE' });
+  }
+  if (!item.externalUrl) return res.status(400).json({ error: 'Queue item missing externalUrl', code: 'VALIDATION_ERROR' });
+  // Defence-in-depth for validator finding #2: even if a poisoned queue entry
+  // had a javascript:/file:/data: URL, refuse to spawn a browser at it.
+  try {
+    const parsed = new URL(item.externalUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: `Unsafe URL protocol: ${parsed.protocol}`, code: 'UNSAFE_URL' });
+    }
+  } catch {
+    return res.status(400).json({ error: 'Malformed externalUrl in queue item', code: 'UNSAFE_URL' });
+  }
+  try {
+    const session = await openForRegistration(jobId, item.externalUrl);
+    updateQueueItem(jobId, { openedForRegistrationAt: new Date().toISOString() });
+    res.json({ ok: true, session });
+  } catch (err) {
+    console.error('[pending-reg] open failed:', err.message);
+    res.status(500).json({ error: err.message, code: 'LAUNCH_FAILED' });
+  }
+});
+
+app.post('/api/apply-queue/:jobId/resume-external', generalLimiter, async (req, res) => {
+  const { jobId } = req.params;
+  const session = getSession(jobId);
+  if (!session) return res.status(409).json({ error: 'No open registration session — click "Open to register" first', code: 'NO_SESSION' });
+
+  const data = loadQueue();
+  const item = (data.queue || []).find(q => q.jobId === jobId);
+  if (!item) return res.status(404).json({ error: 'Job not found in queue', code: 'NOT_FOUND' });
+
+  // Load profile + job + paths (same as pracuj.js external-takeover branch)
+  let profile = {};
+  try {
+    const p = join(__dirname, 'data', 'profile.json');
+    if (existsSync(p)) profile = JSON.parse(readFileSync(p, 'utf8'));
+  } catch (e) { console.warn('[pending-reg] profile load failed:', e.message); }
+  let job = { title: item.jobTitle || '', company: item.jobCompany || '' };
+  try {
+    const jobsPath = join(__dirname, 'data', 'jobs.json');
+    if (existsSync(jobsPath)) {
+      const all = JSON.parse(readFileSync(jobsPath, 'utf8'));
+      const found = (all.jobs || []).find(j => j.id === jobId);
+      if (found) job = found;
+    }
+  } catch {}
+  const cvPdfPath = item.cvPdfPath
+    ? (item.cvPdfPath.startsWith('/') ? item.cvPdfPath : join(__dirname, item.cvPdfPath))
+    : null;
+  const coverLetterText = item.coverLetter || '';
+  const screenshotDir = join(__dirname, 'data', 'errors');
+  mkdirSync(screenshotDir, { recursive: true });
+
+  // Reload so we see whatever state Kamil landed on after registering
+  // (many ATS confirm-link flows redirect to a post-auth landing page).
+  //
+  // V1 LIMITATION (validator finding #3): this reload targets the URL the
+  // browser is currently on. For Workday-style ATS that carry a session token
+  // as a query parameter, the token may expire between initial open and
+  // reload, bouncing back to the sign-in wall. When that happens we re-detect
+  // `requires_registration` below and tell Kamil to finish registering and
+  // retry. V2 will map post-auth URLs per ATS family to avoid this.
+  try {
+    await session.page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+  } catch (err) {
+    // Fix for validator finding #11: don't swallow the error — the page is
+    // still loading or navigation is in flight. Tell the caller so the UI can
+    // show an actionable message instead of a confusing 500 downstream.
+    console.warn('[pending-reg] reload failed:', err.message);
+    return res.status(503).json({
+      ok: false,
+      error: 'Registration page is still loading or navigating. Wait a few seconds and retry.',
+      code: 'PAGE_LOADING',
+      detail: err.message
+    });
+  }
+
+  try {
+    const result = await fillAndMaybeSubmit({
+      page: session.page,
+      queueItem: item,
+      profile, job,
+      cvPdfPath, coverLetterText,
+      screenshotDir,
+      autoSubmit: true
+    });
+    console.log(`[pending-reg] resume result for ${jobId}:`, result.status);
+
+    // Still a registration wall? Kamil hasn't finished — tell the UI.
+    if (result.status === 'requires_registration') {
+      return res.json({ ok: false, status: result.status, message: 'Still on registration page. Finish registering first.' });
+    }
+    // Wait for confirmation page to settle, then close browser.
+    updateQueueItem(jobId, {
+      state: result.status === 'submitted' || result.status === 'submitted_no_confirmation' ? 'success' : 'failed',
+      result: result.status,
+      appliedAt: new Date().toISOString(),
+      externalSubmissionScreenshot: result.screenshot
+    });
+    await closeSession(jobId);
+    res.json({ ok: true, status: result.status, screenshot: result.screenshot });
+  } catch (err) {
+    console.error('[pending-reg] resume failed:', err.message);
+    res.status(500).json({ error: err.message, code: 'RESUME_FAILED' });
+  }
+});
+
+app.post('/api/apply-queue/:jobId/skip-registration', generalLimiter, async (req, res) => {
+  const { jobId } = req.params;
+  // Fix for validator finding #8: updateQueueItem silently no-ops on missing
+  // jobId. Surface that as a 404 so bad ids don't mask real bugs.
+  const updated = updateQueueItem(jobId, {
+    state: 'skipped',
+    skippedAt: new Date().toISOString(),
+    skipReason: 'requires_registration_declined'
+  });
+  if (!updated) {
+    return res.status(404).json({ error: 'Job not found in queue', code: 'NOT_FOUND' });
+  }
+  await closeSession(jobId);
+  res.json({ ok: true });
+});
+
 // ── One-click: generate tailored CV+CL then queue+apply ──────
 app.post('/api/apply-one', aiLimiter, async (req, res) => {
   if (!anthropic) {
@@ -1427,39 +1604,22 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
   }
 
   addToQueue(jobId, {
-    jobTitle: jobData.title,
-    jobCompany: jobData.company,
-    jobUrl: jobData.url,
+    title: jobData.title,
+    company: jobData.company,
+    url: jobData.url,
     source: jobData.source,
-    profile,
   }, jobData.matchScore || 0);
   updateQueueItem(jobId, { state: 'generating' });
 
   // Fire-and-forget: generate CV+CL, auto-approve, then apply
   (async () => {
     try {
-      // 1. Tailored CV via runCVTeam
-      const cvResult = await runCVTeam({
-        anthropic, profile, job: jobData, language,
-        maxIterations: 1, model: MODELS.fast, onProgress: () => {}
-      });
-      const cvText = cvResult.cvText || '';
-
-      // 2. PDF
-      let cvPdfPath = null;
-      let browser;
-      try {
-        const launched = await launchForPdf();
-        browser = launched.browser;
-        const pdfPage = launched.page;
-        await pdfPage.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
-        const pdfBuffer = await pdfPage.pdf(PDF_OPTIONS);
-        const filename = `${jobId}.pdf`;
-        writeFileSync(join(CVS_DIR, filename), pdfBuffer);
-        cvPdfPath = `data/cvs/${filename}`;
-      } finally {
-        if (browser) try { await browser.close(); } catch {}
-      }
+      // Generate the CV via the single shared pipeline (cv-template + preflight)
+      const gen = await generateCv({ anthropic, profile, job: jobData, language, jobId });
+      const cvText = ''; // bullet-pool pipeline is HTML-first; no markdown source to stash
+      const cvPdfPath = gen.cvPdfPath;
+      const cvConfigPath = gen.cvConfigPath;
+      const cvConfig = gen.cvConfig;
 
       // 3. Cover letter + PDF
       let coverLetter = null;
@@ -1468,13 +1628,25 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
         const clMsg = await anthropic.messages.create({
           model: MODELS.fast,
           max_tokens: 1500,
-          system: `You are a career advisor writing cover letters for the Warsaw tech market. Write a compelling 3-4 paragraph cover letter.\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+          system: `You are a career advisor writing cover letters for the Warsaw tech market. Write a compelling 3-4 paragraph cover letter.
+
+OUTPUT FORMAT (strict):
+- Plain text only. No markdown anywhere. Do NOT use #, ##, ###, **, *, _, \`, ---, ===, \`\`\`, or any bullet markers. No headings or section titles.
+- Do NOT repeat the candidate's name or the job title as a header — the PDF template already prints those.
+- Start with "Dear Hiring Team," (or "Dear <specific name>," if known).
+- 3–4 body paragraphs separated by blank lines.
+- End with "Yours sincerely," on its own line, then the candidate's full name on the next line.
+- If you emphasise a concrete noun (e.g. project name, company name, metric) just write it plainly — no asterisks, no bold.
+
+${EXPERIENCE_TRANSFORMATION_PROMPT}`,
           messages: [{ role: 'user', content: `Write a cover letter:\n\n<candidate>\n${buildProfileContext(profile)}\n</candidate>\n\n<job>\n${buildJobContext(jobData)}\n</job>` }]
         });
         coverLetter = clMsg.content[0].text;
-        // Render cover letter to PDF
+        // Render cover letter to PDF — pass job-specific headline from config so CL matches CV
         try {
-          const clResult = await generateCLPdf(coverLetter, profile, jobData, jobId);
+          const clResult = await generateCLPdf(coverLetter, profile, jobData, jobId, {
+            headline: cvConfig.headline?.[language] || cvConfig.headline?.en
+          });
           clPdfPath = clResult.pdfPath;
         } catch (pdfErr) {
           console.error(`[apply-one] CL PDF generation failed for ${jobId}:`, pdfErr.message);
@@ -1484,7 +1656,7 @@ app.post('/api/apply-one', aiLimiter, async (req, res) => {
       }
 
       // 4. Mark ready, auto-approve, trigger processing
-      updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, coverLetter, clPdfPath });
+      updateQueueItem(jobId, { state: 'ready', cvText, cvPdfPath, cvConfigPath, coverLetter, clPdfPath });
       approveItem(jobId);
       trackBackgroundTask('apply', `Process approved job ${jobId}`, () =>
         processApprovedJobs(getCredentials, getBrowserForPortal, { dryRun: false })
@@ -1573,32 +1745,22 @@ app.post('/api/generate-cv-pdf', aiLimiter, async (req, res) => {
   if (!anthropic) {
     return res.status(503).json({ error: 'AI features require ANTHROPIC_API_KEY', code: 'AI_UNAVAILABLE' });
   }
-  const { profile, job, format, language, jobId, template } = req.body;
+  const { profile, job, language = 'en', jobId } = req.body;
   if (!profile || !job) {
     return res.status(400).json({ error: 'Missing profile or job', code: 'VALIDATION_ERROR' });
   }
 
   try {
-    const profileContext = buildProfileContext(profile);
-    const jobContext = buildJobContext(job);
-
     console.log(`[AI] Generating CV (${language === 'pl' ? 'PL' : 'EN'}) for ${job.title} at ${job.company}...`);
-
-    const message = await anthropic.messages.create({
-      model: MODELS.smart,
-      max_tokens: 4000,
-      system: buildCVSystemPrompt(language),
-      messages: [{
-        role: 'user',
-        content: `<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`
-      }]
+    const effectiveJobId = jobId || job.id || `adhoc-${Date.now()}`;
+    const gen = await generateCv({ anthropic, profile, job, language, jobId: effectiveJobId });
+    const pdfBuffer = readFileSync(join(__dirname, gen.cvPdfPath));
+    res.json({
+      pdfPath: gen.cvPdfPath,
+      pdfBase64: pdfBuffer.toString('base64'),
+      cvConfigPath: gen.cvConfigPath,
+      filenameSuggestion: `${gen.cvConfig?.job || effectiveJobId}_CV.pdf`
     });
-
-    const raw = message.content[0].text;
-    const { cvText, tailoringNotes, filenameSuggestion } = parseCVOutput(raw);
-
-    const pdf = await generatePDF(cvText, profile, template, jobId);
-    res.json({ cvText, tailoringNotes, filenameSuggestion, pdfPath: pdf.pdfPath, pdfBase64: pdf.pdfBase64 });
   } catch (err) {
     console.error('[AI] CV PDF generation failed:', err.message);
     res.status(500).json({ error: 'CV generation failed: ' + err.message });
@@ -1617,48 +1779,28 @@ app.post('/api/generate-cv-refined', aiLimiter, async (req, res) => {
 
   const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
 
-  const { profile, job, format, language, jobId, template, iterations = 2 } = req.body;
+  const { profile, job, language, jobId } = req.body;
 
   if (!profile || !job) {
     send({ type: 'error', error: 'Missing profile or job data', code: 'VALIDATION_ERROR' });
     return res.end();
   }
 
-  const maxIter = Math.min(Math.max(1, iterations), 5);
-  const jobContext = buildJobContext(job);
-  const profileContext = buildProfileContext(profile);
-
-  let cvText, tailoringNotes, filenameSuggestion;
-  const ratings = [];
-
   try {
-    const result = await runCVTeam({
-      anthropic,
-      profile,
-      job,
-      language,
-      maxIterations: maxIter,
-      model: MODELS.smart,
-      onProgress: send
-    });
-
-    cvText = result.cvText;
-    tailoringNotes = result.tailoringNotes;
-    filenameSuggestion = result.filenameSuggestion;
-    ratings.push(...result.ratings);
+    send({ type: 'progress', phase: 'config' });
+    const effectiveJobId = jobId || job.id || `adhoc-${Date.now()}`;
+    const gen = await generateCv({ anthropic, profile, job, language, jobId: effectiveJobId });
 
     send({ type: 'progress', phase: 'pdf' });
-    const pdf = await generatePDF(cvText, profile, template, jobId);
+    const pdfBuffer = readFileSync(join(__dirname, gen.cvPdfPath));
 
     send({
       type: 'complete',
-      cvText,
-      tailoringNotes,
-      filenameSuggestion,
-      pdfPath: pdf.pdfPath,
-      pdfBase64: pdf.pdfBase64,
-      ratings,
-      finalScore: ratings[ratings.length - 1].overall
+      pdfPath: gen.cvPdfPath,
+      pdfBase64: pdfBuffer.toString('base64'),
+      cvConfigPath: gen.cvConfigPath,
+      headline: gen.cvConfig?.headline?.[language] || gen.cvConfig?.headline?.en,
+      filenameSuggestion: `${gen.cvConfig?.job || effectiveJobId}_CV.pdf`
     });
   } catch (err) {
     console.error('[AI] CV refine failed:', err.message);
@@ -2067,7 +2209,17 @@ async function generateForQueuedItems() {
           const clMsg = await anthropic.messages.create({
             model: MODELS.fast,
             max_tokens: 1500,
-            system: `You are a career advisor writing cover letters for the Warsaw tech market. Write a compelling 3-4 paragraph cover letter.\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
+            system: `You are a career advisor writing cover letters for the Warsaw tech market. Write a compelling 3-4 paragraph cover letter.
+
+OUTPUT FORMAT (strict):
+- Plain text only. No markdown anywhere. Do NOT use #, ##, ###, **, *, _, \`, ---, ===, \`\`\`, or any bullet markers. No headings or section titles.
+- Do NOT repeat the candidate's name or the job title as a header — the PDF template already prints those.
+- Start with "Dear Hiring Team," (or "Dear <specific name>," if known).
+- 3–4 body paragraphs separated by blank lines.
+- End with "Yours sincerely," on its own line, then the candidate's full name on the next line.
+- If you emphasise a concrete noun (e.g. project name, company name, metric) just write it plainly — no asterisks, no bold.
+
+${EXPERIENCE_TRANSFORMATION_PROMPT}`,
             messages: [{
               role: 'user',
               content: `Write a cover letter:\n\n<candidate>\n${profileContext}\n</candidate>\n\n<job>\n${jobContext}\n</job>`
@@ -2086,38 +2238,13 @@ async function generateForQueuedItems() {
         }
       }
 
-      // Generate CV + PDF
+      // Generate CV via the shared cv-template pipeline
       if (anthropic && !item.cvPdfPath) {
         try {
-          const profileContext = buildProfileContext(profile);
-          const jobContext = buildJobContext(jobData);
-          const cvMsg = await anthropic.messages.create({
-            model: MODELS.smart,
-            max_tokens: 3000,
-            system: `You are a professional CV writer for the Warsaw tech/AI market.\n\nRules:\n- Plain text only\n- CAPS for section headers\n- Dashes for bullet points\n- Max 1-2 pages\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
-            messages: [{
-              role: 'user',
-              content: `Create a tailored CV:\n\n<candidate>\n${profileContext}\n</candidate>\n\n<target_job>\n${jobContext}\n</target_job>`
-            }]
-          });
-
-          const cvText = cvMsg.content[0].text;
-          item.cvText = cvText;
-
-          // Generate PDF
-          let browser;
-          try {
-            const launched = await launchForPdf();
-            browser = launched.browser;
-            const page = launched.page;
-            await page.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
-            const pdfBuffer = await page.pdf(PDF_OPTIONS);
-            const filename = `${item.jobId}.pdf`;
-            writeFileSync(join(CVS_DIR, filename), pdfBuffer);
-            item.cvPdfPath = `data/cvs/${filename}`;
-          } finally {
-            if (browser) try { await browser.close(); } catch {}
-          }
+          const gen = await generateCv({ anthropic, profile, job: jobData, language: 'en', jobId: item.jobId });
+          item.cvPdfPath = gen.cvPdfPath;
+          item.cvConfigPath = gen.cvConfigPath;
+          item.cvText = '';
         } catch (err) {
           console.error(`[auto-apply] CV generation failed for ${item.jobId}:`, err.message);
         }
@@ -2323,36 +2450,14 @@ app.post('/api/profile-sync/generate-and-upload-cv', aiLimiter, async (req, res)
   if (!profile || !portals?.length) return res.status(400).json({ error: 'Missing profile or portals' });
 
   try {
-    // Generate CV text
-    const profileContext = buildProfileContext(profile);
-    const cvMsg = await anthropic.messages.create({
-      model: MODELS.smart,
-      max_tokens: 3000,
-      system: `You are a professional CV writer for the Warsaw tech/AI market.\n\nRules:\n- Plain text only\n- CAPS for section headers\n- Dashes for bullet points\n- Max 1-2 pages\n\n${EXPERIENCE_TRANSFORMATION_PROMPT}`,
-      messages: [{ role: 'user', content: `Create a general-purpose CV:\n\n<candidate>\n${profileContext}\n</candidate>` }]
-    });
-    const cvText = cvMsg.content[0].text;
-
-    // Generate PDF
-    let browser;
-    let pdfPath;
-    try {
-      const launched = await launchForPdf();
-      browser = launched.browser;
-      const page = launched.page;
-      await page.setContent(cvTextToHtml(cvText, profile), { waitUntil: 'networkidle0' });
-      const pdfBuffer = await page.pdf(PDF_OPTIONS);
-      const filename = `master-cv-${Date.now()}.pdf`;
-      pdfPath = join(CVS_DIR, filename);
-      writeFileSync(pdfPath, pdfBuffer);
-      console.log(`[profile-sync] Master CV generated: ${filename}`);
-    } finally {
-      if (browser) try { await browser.close(); } catch {}
-    }
+    // Generate a generic master CV via the shared cv-template pipeline
+    const gen = await generateMasterCv({ anthropic, profile, language });
+    const pdfPath = join(__dirname, gen.cvPdfPath);
+    console.log(`[profile-sync] Master CV generated: ${gen.cvPdfPath}`);
 
     // Upload to all requested portals
     const uploads = await uploadCVToAll(portals, pdfPath, getCredentials, getBrowserForPortal);
-    res.json({ pdfPath: `data/cvs/${pdfPath.split(/[/\\]/).pop()}`, uploads });
+    res.json({ pdfPath: gen.cvPdfPath, uploads });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
