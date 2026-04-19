@@ -100,7 +100,7 @@ const backoffDelay = (attempt) => Math.min(2000 * Math.pow(2, attempt), 30000);
 // requires_registration parks the job in a "needs manual registration" state
 // until the user opens a visible browser, registers, and clicks "Resume" (V1).
 // V2 will auto-register via per-ATS credentials + Gmail IMAP for email confirmation.
-const NON_RETRYABLE_TYPES = new Set(['captcha', 'auth', 'duplicate', '2fa', 'requires_registration', 'external', 'expired']);
+const NON_RETRYABLE_TYPES = new Set(['captcha', 'auth', 'duplicate', '2fa', 'requires_registration', 'requires_human_review', 'external', 'expired']);
 
 // ── Queue CRUD operations ─────────────────────────────────────
 
@@ -509,8 +509,19 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
 
       const startTime = Date.now();
 
+      // Pattern E: stuck-detection watchdog. Cap any single apply attempt
+      // at 4 minutes. Real successful submits complete in < 60s; slow pracuj
+      // retries via Cloudflare rarely exceed 2 minutes. A hang past 4 min is
+      // always a bug (orphan browser, infinite retry inside the applier,
+      // network stall) and shouldn't be allowed to block the queue tail.
+      const APPLY_TIMEOUT_MS = 4 * 60 * 1000;
+      const watchdog = new Promise((_, reject) => {
+        const t = setTimeout(() => reject(Object.assign(new Error('apply-watchdog timeout'), { isWatchdog: true })), APPLY_TIMEOUT_MS);
+        if (t.unref) t.unref();
+      });
+
       try {
-        const result = await applier.apply(item);
+        const result = await Promise.race([applier.apply(item), watchdog]);
 
         const duration = Math.round((Date.now() - startTime) / 1000);
         await updateQueueItemLocked(item.jobId, {
@@ -542,6 +553,28 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
 
       } catch (err) {
         const duration = Math.round((Date.now() - startTime) / 1000);
+        // Pattern E: watchdog timeout → mark the apply as `stuck`, not the
+        // usual `failed`. Non-retryable because the cause is almost certainly
+        // an infinite loop / orphan browser, and retrying would hang the next
+        // cycle too.
+        if (err.isWatchdog) {
+          console.warn(`[orchestrator] watchdog timed out after ${duration}s on ${item.jobId} — marking stuck`);
+          await updateQueueItemLocked(item.jobId, {
+            state: 'stuck',
+            error: `Apply attempt exceeded ${Math.round(APPLY_TIMEOUT_MS / 1000)}s watchdog`,
+            retryCount: (item.retryCount || 0) + 1
+          });
+          emitSSE({ type: 'stuck', jobId: item.jobId, portal: item.portal, jobTitle: item.jobTitle, duration });
+          appendToLog({
+            jobId: item.jobId, portal: item.portal,
+            jobTitle: item.jobTitle, company: item.jobCompany,
+            appliedAt: new Date().toISOString(),
+            result: 'stuck', method: 'auto-apply', duration,
+            error: 'apply-watchdog timeout'
+          });
+          // Continue to next item in the pull loop — do not retry.
+          continue;
+        }
         const isApplyError = err instanceof ApplyError;
         const retryable = isApplyError ? err.retryable : false;
         const errorType = isApplyError ? err.errorType : 'unknown';
@@ -609,7 +642,7 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         });
 
         // Update circuit breaker (skip for config/auth/external issues that aren't portal faults)
-        const isPortalFault = !['auth', 'duplicate', 'requires_registration', 'external', 'expired'].includes(errorType);
+        const isPortalFault = !['auth', 'duplicate', 'requires_registration', 'requires_human_review', 'external', 'expired'].includes(errorType);
         if (isPortalFault) {
           const updatedCircuit = recordCircuitFailure(item.portal);
           if (updatedCircuit.blockedUntil > Date.now()) {

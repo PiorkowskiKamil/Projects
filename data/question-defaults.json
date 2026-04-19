@@ -1,0 +1,15 @@
+{
+  "_meta": {
+    "description": "Pre-computed default answers for common application-form questions. Used by appliers/external-filler.js valueFor(). Edit these without touching code; external-filler re-reads on every apply-one invocation.",
+    "derived_values_note": "first_name, last_name, full_name, email, phone, cover_letter, about_me, salary, availability are computed from profile.json + current job — they are NOT in this file."
+  },
+  "english_level": "C2",
+  "polish_level": "Native",
+  "city": "Warsaw",
+  "country": "Poland",
+  "location": "Warsaw, Poland",
+  "years_experience": "2",
+  "linkedin": "",
+  "github": "",
+  "portfolio": ""
+}

@@ -417,6 +417,22 @@ export class PracujApplier extends BaseApplier {
           }
         );
       }
+      if (result.status === 'requires_human_review') {
+        // Pattern D: low-confidence fills on required fields. Surface for Kamil
+        // to verify in the browser before clicking Wyślij himself.
+        throw new ApplyError(
+          `External form filled with low-confidence answers — human review needed (url=${result.externalUrl})`,
+          {
+            portal: this.portal,
+            retryable: false,
+            requiresHuman: true,
+            errorType: 'requires_human_review',
+            screenshot: result.screenshot,
+            externalUrl: result.externalUrl,
+            evidence: result.reason
+          }
+        );
+      }
       // Fix (team audit #7): explicit status → errorType mapping instead of a
       // catch-all `external` non-retryable. Previously any external-filler bail
       // was treated the same, losing the retry opportunity on transient DOM

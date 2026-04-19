@@ -40,6 +40,38 @@ const FIELD_MAP = [
 const CONSENT_RE = /(consent|zgoda|zgadzam|wyrażam|rodo|przetwarzani.?danych|polityka.?prywatno|privacy|terms)/i;
 const SUBMIT_RE = /^(wy[sś]lij|send|submit|aplikuj|apply|z[lł]o[zż].?aplikacj|zatwierd[zź])$/i;
 
+// ── Pre-computed question defaults (Pattern B) ──────────────────────────
+// Static answers that don't depend on profile/job are loaded from
+// `data/question-defaults.json`. Lets Kamil edit common answers without
+// touching code. Derived values (name/email/phone/salary/about_me/...) stay
+// computed from profile + job context, see valueFor() below.
+import { readFileSync as _readQD } from 'fs';
+import { dirname as _dirnameQD, resolve as _resolveQD } from 'path';
+import { fileURLToPath as _fileURLToPathQD } from 'url';
+import { getAnswer as _answerCacheGet, cacheAnswer as _answerCacheSet, recordHit as _answerCacheHit } from '../lib/answer-cache.js';
+let _questionDefaults = null;
+function loadQuestionDefaults() {
+  try {
+    const p = _resolveQD(_dirnameQD(_fileURLToPathQD(import.meta.url)), '..', 'data', 'question-defaults.json');
+    const raw = JSON.parse(_readQD(p, 'utf8'));
+    const clean = { ...raw };
+    delete clean._meta;
+    return clean;
+  } catch {
+    // Fall back to the same literals we had hardcoded before Pattern B.
+    return {
+      english_level: 'C2', polish_level: 'Native',
+      city: 'Warsaw', country: 'Poland', location: 'Warsaw, Poland',
+      years_experience: '2', linkedin: '', github: '', portfolio: ''
+    };
+  }
+}
+function getQuestionDefaults() {
+  // Re-read on each fill cycle so edits take effect without restarting the server.
+  _questionDefaults = loadQuestionDefaults();
+  return _questionDefaults;
+}
+
 // ── ATS family fingerprinting ───────────────────────────────────────────
 // Used for (a) telemetry in the pending-registration queue and
 // (b) V2 auto-registration (per-family credential handling, email-link parsing).
@@ -196,16 +228,27 @@ async function scanFields(page) {
   return await page.evaluate(browserSide_scanFieldsSource);
 }
 
+// Pattern A: when FIELD_MAP doesn't match, the cache lookup happens inside
+// the main fill loop (not here) so we can thread the cached answer through
+// fillText/fillTextarea directly rather than forcing it back into a kind.
+//
+// Pattern D: classifyField now returns {kind, confidence} so the orchestrator
+// can pause for human review on low-confidence required fields. Confidence:
+//   1.0 — FIELD_MAP regex hit exactly
+//   0.8 — cv_file via label match (or file input, which is unambiguous)
+//   0.7 — cv_file via "first file input" fallback on unknown label
+//   null kind always → confidence 0 (unclassified)
 function classifyField(field) {
   const label = field.label || '';
   // File input always maps to CV if the label is CV-ish OR there's no better match
   if (field.type === 'file') {
-    if (/(photo|zdj[eę]cie|avatar|logo)/i.test(label)) return null;
-    return 'cv_file';
+    if (/(photo|zdj[eę]cie|avatar|logo)/i.test(label)) return { kind: null, confidence: 0 };
+    const highConfidenceCv = /(cv|resume|curriculum|życiorys|załącz|attach)/i.test(label);
+    return { kind: 'cv_file', confidence: highConfidenceCv ? 1.0 : 0.7 };
   }
   if (field.type === 'checkbox' || field.type === 'radio') {
-    if (CONSENT_RE.test(label)) return 'consent_checkbox';
-    return null; // unknown checkboxes — don't tick
+    if (CONSENT_RE.test(label)) return { kind: 'consent_checkbox', confidence: 1.0 };
+    return { kind: null, confidence: 0 }; // unknown checkboxes — don't tick
   }
   // Pre-filter for the full_name ambiguity (team audit #9):
   // "Company Name" / "User Name" / "Firm Name" contain "name" but describe the
@@ -215,9 +258,9 @@ function classifyField(field) {
   for (const m of FIELD_MAP) {
     if (m.type && m.type !== field.tag && m.type !== field.type) continue;
     if (nameBelongsElsewhere && m.kind === 'full_name') continue;
-    if (m.re.test(label)) return m.kind;
+    if (m.re.test(label)) return { kind: m.kind, confidence: 1.0 };
   }
-  return null;
+  return { kind: null, confidence: 0 };
 }
 
 // ── Fillers ──────────────────────────────────────────────────────────────
@@ -390,25 +433,20 @@ export async function fillAndMaybeSubmit({
   const salaryLowerBound = String(job?.salaryMin || profile?.minSalary || 18000);
   const aboutMe = coverLetterOpener(coverLetterText);
 
+  const staticDefaults = getQuestionDefaults();
   const valueFor = (kind) => ({
+    // Derived from profile + current job:
     first_name: first,
     last_name: last,
     full_name: profile?.name || '',
     email: profile?.email || '',
     phone: profile?.phone || '',
-    linkedin: '',
-    github: '',
-    portfolio: '',
     cover_letter: coverLetterText || '',
     about_me: aboutMe,
     salary: salaryLowerBound,
     availability: todayYMD('/'),
-    english_level: 'C2',
-    polish_level: 'Native',
-    city: 'Warsaw',
-    country: 'Poland',
-    location: 'Warsaw, Poland',
-    years_experience: '2'
+    // Loaded from data/question-defaults.json (Pattern B), overridable without code changes:
+    ...staticDefaults
   }[kind]);
 
   const report = { fieldsFound: 0, fieldsFilled: [], fieldsSkipped: [], requiredUnfilled: [], consentTicked: 0, consentTotal: 0 };
@@ -457,8 +495,30 @@ export async function fillAndMaybeSubmit({
     // fillText would bogusly mark them as "fill failed" + requiredUnfilled.
     if (f.type === 'checkbox' || f.type === 'radio') continue;
 
-    const kind = classifyField(f);
+    const { kind, confidence } = classifyField(f);
     if (!kind) {
+      // Pattern A: before giving up, check the answer-cache for a prior answer
+      // to this question. Cached hits fill text / textarea fields directly.
+      // Dropdowns intentionally skip the cache — the value would need to match
+      // a real <option>, and we can't know from a cached string alone.
+      if (f.tag !== 'select') {
+        const cached = _answerCacheGet(f.label);
+        if (cached?.answer) {
+          const filled = (f.tag === 'textarea')
+            ? await fillTextarea(page, f.selector, cached.answer)
+            : await fillText(page, f.selector, cached.answer);
+          if (filled) {
+            _answerCacheHit(f.label);
+            // Cache hits are lower confidence than exact FIELD_MAP matches.
+            const cacheConfidence = cached.matchType === 'exact' ? 0.9 : 0.6;
+            report.fieldsFilled.push({ label: f.label, kind: `cache:${cached.matchType}`, confidence: cacheConfidence });
+            if (f.required && cacheConfidence < 0.7) {
+              report.lowConfidenceRequired = (report.lowConfidenceRequired || 0) + 1;
+            }
+            continue;
+          }
+        }
+      }
       if (f.required) report.requiredUnfilled.push({ label: f.label, selector: f.selector });
       report.fieldsSkipped.push({ label: f.label, selector: f.selector, reason: 'no match' });
       continue;
@@ -501,8 +561,23 @@ export async function fillAndMaybeSubmit({
       }
     }
 
-    if (ok) report.fieldsFilled.push({ label: f.label, kind });
-    else {
+    if (ok) {
+      report.fieldsFilled.push({ label: f.label, kind, confidence });
+      if (f.required && confidence < 0.7) {
+        report.lowConfidenceRequired = (report.lowConfidenceRequired || 0) + 1;
+      }
+      // Pattern A: record profile/job-derived fills into the answer-cache so
+      // novel labels on other ATSes that ask the same thing can hit the cache.
+      // Only cache deterministic, reusable answers (skip derived values like
+      // cover_letter, about_me — those are job-specific).
+      const REUSABLE = new Set(['english_level', 'polish_level', 'country', 'city', 'location', 'years_experience', 'linkedin', 'github', 'portfolio']);
+      if (REUSABLE.has(kind) && f.tag !== 'select') {
+        const val = (kind === 'english_level' && 'C2')
+          || (kind === 'polish_level' && 'Native')
+          || valueFor(kind);
+        if (val) _answerCacheSet(f.label, val, 'filler');
+      }
+    } else {
       const reason = f._dropdownReason ? `dropdown: ${f._dropdownReason}` : 'fill failed';
       report.fieldsSkipped.push({ label: f.label, selector: f.selector, reason, kind });
       if (f.required) report.requiredUnfilled.push({ label: f.label, selector: f.selector, kind });
@@ -536,6 +611,18 @@ export async function fillAndMaybeSubmit({
 
   if (report.requiredUnfilled.length > 0) {
     return { status: 'partial_fill', externalUrl: page.url(), screenshot: prePath, ...report };
+  }
+  // Pattern D: pause-for-human-review when any required field was filled with
+  // low confidence (cache substring-match, or an ambiguous label match).
+  // Better to surface for Kamil than auto-submit a guess.
+  if ((report.lowConfidenceRequired || 0) > 0) {
+    return {
+      status: 'requires_human_review',
+      externalUrl: page.url(),
+      screenshot: prePath,
+      reason: `${report.lowConfidenceRequired} required field(s) filled with low confidence — verify before submit`,
+      ...report
+    };
   }
   if (!autoSubmit) {
     return { status: 'filled_awaiting_review', externalUrl: page.url(), screenshot: prePath, ...report };
