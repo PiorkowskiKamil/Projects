@@ -342,25 +342,39 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
   cleanupOldScreenshots(join(DATA_DIR, 'errors'));
 
   try {
-    const data = loadQueue();
-    const approved = data.queue.filter(item => item.state === 'approved');
-
-    if (!approved.length) {
+    // Pre-flight: require at least one approved item to start at all.
+    const initialData = loadQueue();
+    if (!initialData.queue.some(q => q.state === 'approved')) {
       return { status: 'empty', message: 'No approved jobs in queue' };
     }
-
-    if (!canApplyToday(data)) {
-      emitSSE({ type: 'daily_cap_reached', dailyCount: getDailyCount(data), cap: data.settings.dailyCap });
+    if (!canApplyToday(initialData)) {
+      emitSSE({ type: 'daily_cap_reached', dailyCount: getDailyCount(initialData), cap: initialData.settings.dailyCap });
       return { status: 'daily_cap_reached' };
     }
 
-    for (const item of approved) {
-      // Check daily cap
+    // Pull-based main loop: on each iteration, re-read the queue and pick the
+    // next approved item that is ready (no nextRetryAt, or nextRetryAt elapsed)
+    // and hasn't already been attempted this cycle. This fixes two bugs:
+    //   (a) Snapshot-based for-of missed items added mid-cycle by concurrent
+    //       /api/apply-one calls (isProcessing returns early so the new trigger
+    //       was a no-op, and the snapshot was stale by the time it got picked up).
+    //   (b) Inline retry-backoff sleep blocked the queue tail. With nextRetryAt
+    //       persisted (see catch block), the queue keeps flowing and retries
+    //       are picked up when the scheduled time has elapsed.
+    const processedThisCycle = new Set();
+    while (true) {
       const freshData = loadQueue();
       if (!canApplyToday(freshData)) {
         emitSSE({ type: 'daily_cap_reached' });
         break;
       }
+      const item = freshData.queue.find(q =>
+        q.state === 'approved'
+        && !processedThisCycle.has(q.jobId)
+        && (!q.nextRetryAt || q.nextRetryAt <= Date.now())
+      );
+      if (!item) break;
+      processedThisCycle.add(item.jobId);
 
       // Check per-portal hourly limit
       if (!checkPortalHourlyLimit(item.portal)) {
@@ -535,13 +549,23 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
           ? 'requires_registration'
           : (shouldRetry ? 'approved' : 'failed');
 
+        // Schedule the retry via a persisted timestamp rather than an inline
+        // sleep. The old behaviour blocked the entire processing cycle for the
+        // duration of backoff (2–30s × up to 5 attempts), which starved every
+        // other queue item behind it — exactly the mutex-race symptom we saw
+        // today (Skanska's retry loop blocked Velmark + Google).
+        // Retry is picked up when nextRetryAt has elapsed AND the main loop
+        // revisits the item (or a future processApprovedJobs trigger does).
+        let nextRetryAt = null;
         if (shouldRetry) {
           const delay = backoffDelay(retryCount - 1);
+          nextRetryAt = Date.now() + delay;
           emitSSE({ type: 'retry_backoff', jobId: item.jobId, retryCount, delayMs: delay });
-          await new Promise(r => setTimeout(r, delay));
         }
 
         const updates = { state: newState, error: err.message, retryCount };
+        if (nextRetryAt !== null) updates.nextRetryAt = nextRetryAt;
+        else updates.nextRetryAt = null; // clear on terminal
         if (errorType === 'requires_registration') {
           // Carry metadata so the UI's "Pending registration" section can show everything
           // and the resume endpoint can reopen the correct external URL.

@@ -51,8 +51,10 @@ const LEGACY_EXEMPTIONS = new Set([
   'pracuj.js:180',
   'pracuj.js:184',
   'pracuj.js:202',
-  'pracuj.js:413',
-  'pracuj.js:438',
+  // Note: pracuj.js step-2 throws (formerly "Could not find Submit button"
+  // and "Pracuj.pl error: ...") were retrofitted with captureStep2Evidence
+  // on 2026-04-19 — they now carry screenshot + htmlSnapshot and are dropped
+  // from this list.
   'rocketjobs.js:19',
   'rocketjobs.js:31',
   'rocketjobs.js:49',

@@ -306,6 +306,33 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Submitting application...');
     await this.humanDelay(500, 1000);
 
+    // Pracuj can auto-submit on the first Aplikuj click when the user is
+    // logged in and already has a CV on file in their pracuj profile. When
+    // that happens we land on `dziekujemy.pracuj.pl` (the thank-you page)
+    // before fillApplication/uploadCV can do anything meaningful. Without
+    // this check the applier then throws "Could not find Submit button" on
+    // the confirmation page — a false negative that turned every such
+    // application into a retry-loop today (verified via pracuj-step2-
+    // no-submit-button evidence 2026-04-19).
+    //
+    // Scoped to pracuj hosts to avoid the regression we hit earlier on
+    // employer ATS pages (HIBERUS Traffit matched "dziękujemy" in its footer).
+    const autoSubmitted = await page.evaluate(() => {
+      try {
+        const host = location.hostname;
+        if (host === 'dziekujemy.pracuj.pl') return { yes: true, reason: 'dziekujemy-host' };
+        if (!host.endsWith('pracuj.pl')) return { yes: false };
+        const text = document.body?.innerText || '';
+        const re = /Udało się zaaplikować|Aplikacja została wysłana|Twoje CV zostało wysłane/i;
+        const m = text.match(re);
+        return m ? { yes: true, reason: 'confirmation-text:' + String(m[0]).slice(0, 40) } : { yes: false };
+      } catch { return { yes: false }; }
+    });
+    if (autoSubmitted.yes) {
+      console.log(`[pracuj] Pracuj auto-submitted — on confirmation page (${autoSubmitted.reason}).`);
+      return;
+    }
+
     // If fillApplication flagged an external takeover, hand off to the generic
     // external filler now. This replaces the old false-positive "wysłano/dziękujemy"
     // substring check which fired on arbitrary employer pages.
@@ -410,12 +437,70 @@ export class PracujApplier extends BaseApplier {
     });
 
     if (!submitted) {
+      // Per CLAUDE.md Debugging Discipline: capture PNG + HTML + button
+      // inventory JSON before throwing so the next debugging round has
+      // actual evidence instead of just the error string.
+      const evidence = await this.captureStep2Evidence(page, 'step2-no-submit-button');
       throw new ApplyError('Could not find Submit button on Pracuj.pl', {
-        portal: this.portal, retryable: true
+        portal: this.portal, retryable: true,
+        screenshot: evidence.screenshot,
+        htmlSnapshot: evidence.html,
+        evidence: `domInventory=${evidence.json}`
       });
     }
 
     await this.humanDelay(2000, 3000);
+  }
+
+  /**
+   * Capture the current Puppeteer page as PNG + HTML + a structured JSON
+   * inventory of every button/link/input so a future debugging pass has
+   * enough to work with. Non-fatal — returns whatever it managed to write.
+   */
+  async captureStep2Evidence(page, stage = 'step2') {
+    const stamp = Date.now();
+    const safeStage = String(stage).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 60);
+    const base = `/Users/nagato98/code/PiorkowskiKamil/Projects/data/errors/pracuj-${safeStage}-${stamp}`;
+    const screenshot = `${base}.png`;
+    const html = `${base}.html`;
+    const json = `${base}.json`;
+    try { await page.screenshot({ path: screenshot, fullPage: true }); } catch {}
+    try {
+      const fs = await import('fs');
+      const page_html = await page.content();
+      fs.writeFileSync(html, page_html.slice(0, 250_000));
+    } catch {}
+    try {
+      const fs = await import('fs');
+      const inventory = await page.evaluate(() => {
+        const summarize = (el) => ({
+          tag: el.tagName?.toLowerCase(),
+          id: el.id || null,
+          name: el.name || null,
+          type: el.type || null,
+          role: el.getAttribute('role') || null,
+          ariaLabel: el.getAttribute('aria-label') || null,
+          ariaLabelledBy: el.getAttribute('aria-labelledby') || null,
+          dataTestid: el.getAttribute('data-testid') || el.getAttribute('data-test-id') || null,
+          className: typeof el.className === 'string' ? el.className.slice(0, 120) : null,
+          text: (el.innerText || el.value || '').trim().slice(0, 120),
+          disabled: !!el.disabled,
+          visible: el.offsetParent !== null
+        });
+        return {
+          url: location.href,
+          buttons:   Array.from(document.querySelectorAll('button')).map(summarize),
+          links:     Array.from(document.querySelectorAll('a[role="button"], a.btn, a.button')).map(summarize),
+          submits:   Array.from(document.querySelectorAll('input[type="submit"]')).map(summarize),
+          inputs:    Array.from(document.querySelectorAll('input:not([type=hidden])')).map(summarize).slice(0, 30),
+          textareas: Array.from(document.querySelectorAll('textarea')).map(summarize),
+          iframes:   Array.from(document.querySelectorAll('iframe')).map(f => ({ src: f.src, visible: f.offsetParent !== null }))
+        };
+      });
+      fs.writeFileSync(json, JSON.stringify(inventory, null, 2));
+    } catch {}
+    console.log(`[pracuj] ${stage} evidence captured: ${screenshot}, ${html}, ${json}`);
+    return { screenshot, html, json };
   }
 
   async verifySubmission(page) {
@@ -435,8 +520,11 @@ export class PracujApplier extends BaseApplier {
     });
 
     if (result.startsWith('error:')) {
+      const evidence = await this.captureStep2Evidence(page, 'step2-form-error');
       throw new ApplyError(`Pracuj.pl error: ${result}`, {
-        portal: this.portal, retryable: false
+        portal: this.portal, retryable: false,
+        screenshot: evidence.screenshot,
+        htmlSnapshot: evidence.html
       });
     }
 
