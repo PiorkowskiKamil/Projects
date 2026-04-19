@@ -208,3 +208,4 @@ Ground truth for CV content: `~/code/PiorkowskiKamil/Rag Setup/vault/wiki/kamil-
 - Pracuj.pl salary parsing may not handle all Polish formats (day-rates, unusual decimal shapes) — collect failing examples before touching
 - Indeed pages frequently hit Firecrawl `SCRAPE_TIMEOUT` (408) — bot detection on pl.indeed.com; not a code bug
 - LinkedIn scraper footgun: `export { X } from '...'` re-exports X but does NOT make it available as a local variable — must also `import { X }`. Introduced in commit 864371d (audit refactor). Check any scraper that re-exports from `lib/salary-parser.js`.
+- pracuj.pl sessions expire ~2 h from login. Each expiry triggers re-auth and, without CV caching, wastes a full CV+CL generation call (~$0.07 Haiku). Batch applications within a single 2 h window to avoid compounding costs.
