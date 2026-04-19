@@ -332,47 +332,21 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Submitting application...');
     await this.humanDelay(500, 1000);
 
-    // Pracuj can auto-submit on the first Aplikuj click when the user is
-    // logged in and already has a CV on file in their pracuj profile. When
-    // that happens we land on `dziekujemy.pracuj.pl` (the thank-you page)
-    // before fillApplication/uploadCV can do anything meaningful. Without
-    // this check the applier then throws "Could not find Submit button" on
-    // the confirmation page — a false negative that turned every such
-    // application into a retry-loop today (verified via pracuj-step2-
-    // no-submit-button evidence 2026-04-19).
-    //
-    // Scoped to pracuj hosts to avoid the regression we hit earlier on
-    // employer ATS pages (HIBERUS Traffit matched "dziękujemy" in its footer).
-    const autoSubmitted = await page.evaluate(() => {
-      try {
-        const host = location.hostname;
-        if (host === 'dziekujemy.pracuj.pl') return { yes: true, reason: 'dziekujemy-host' };
-        if (!host.endsWith('pracuj.pl')) return { yes: false };
-        // Fixes (team audit #2 + #6):
-        //  - Narrow "Udało się zaaplikować" to require a scope marker ("na to
-        //    stanowisko" / "do tej oferty" / end-of-sentence) so a gamification
-        //    banner like "Udało się zaaplikować do 12 ofert w tym miesiącu!"
-        //    on a regular www.pracuj.pl page does NOT false-fire.
-        //  - Allow "Aplikacja wysłana" without "została" (A/B copy variant).
-        const text = document.body?.innerText || '';
-        const re = /Udało się zaaplikować(?:\s+(?:na to stanowisko|do tej oferty)\b|[.!]?\s*(?:\n|$))|Aplikacja (?:została )?wysłana\b|Twoje CV zostało wysłane\b/i;
-        const m = text.match(re);
-        return m ? { yes: true, reason: 'confirmation-text:' + String(m[0]).slice(0, 40) } : { yes: false };
-      } catch { return { yes: false }; }
-    });
-    if (autoSubmitted.yes) {
-      console.log(`[pracuj] Pracuj auto-submitted — on confirmation page (${autoSubmitted.reason}).`);
-      const evidence = await this.captureStep2Evidence(page, 'submitted-dziekujemy');
-      this._applyResult = { confirmation: 'submitted_dziekujemy', submitConfirmationScreenshot: evidence.screenshot };
-      console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
-      return;
-    }
-
     // If fillApplication flagged an external takeover, hand off to the generic
-    // external filler now. This replaces the old false-positive "wysłano/dziękujemy"
-    // substring check which fired on arbitrary employer pages.
+    // external filler now. Must be checked BEFORE the dziekujemy hostname check
+    // because when Kontynuuj opens a popup, pracuj navigates the original tab to
+    // dziekujemy.pracuj.pl (its half of the record) — without this ordering the
+    // dziekujemy branch fires first and the external form is never filled.
     if (this._externalTakeover) {
       const { url } = this._externalTakeover;
+
+      // Popup case: the page reference is still on pracuj's dziekujemy tab.
+      // Navigate it to the external URL before invoking fillAndMaybeSubmit.
+      if (this._externalTakeover.popup === true) {
+        await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
+        await this.dismissCookies(page);
+        await this.humanDelay(500, 1000);
+      }
       const queueItem = this._currentQueueItem || {};
       const __dirname = dirname(fileURLToPath(import.meta.url));
       const projectRoot = resolve(__dirname, '..');
@@ -520,6 +494,42 @@ export class PracujApplier extends BaseApplier {
           screenshot: result.screenshot
         }
       );
+    }
+
+    // Pracuj can auto-submit on the first Aplikuj click when the user is
+    // logged in and already has a CV on file in their pracuj profile. When
+    // that happens we land on `dziekujemy.pracuj.pl` (the thank-you page)
+    // before fillApplication/uploadCV can do anything meaningful. Without
+    // this check the applier then throws "Could not find Submit button" on
+    // the confirmation page — a false negative that turned every such
+    // application into a retry-loop today (verified via pracuj-step2-
+    // no-submit-button evidence 2026-04-19).
+    //
+    // Scoped to pracuj hosts to avoid the regression we hit earlier on
+    // employer ATS pages (HIBERUS Traffit matched "dziękujemy" in its footer).
+    const autoSubmitted = await page.evaluate(() => {
+      try {
+        const host = location.hostname;
+        if (host === 'dziekujemy.pracuj.pl') return { yes: true, reason: 'dziekujemy-host' };
+        if (!host.endsWith('pracuj.pl')) return { yes: false };
+        // Fixes (team audit #2 + #6):
+        //  - Narrow "Udało się zaaplikować" to require a scope marker ("na to
+        //    stanowisko" / "do tej oferty" / end-of-sentence) so a gamification
+        //    banner like "Udało się zaaplikować do 12 ofert w tym miesiącu!"
+        //    on a regular www.pracuj.pl page does NOT false-fire.
+        //  - Allow "Aplikacja wysłana" without "została" (A/B copy variant).
+        const text = document.body?.innerText || '';
+        const re = /Udało się zaaplikować(?:\s+(?:na to stanowisko|do tej oferty)\b|[.!]?\s*(?:\n|$))|Aplikacja (?:została )?wysłana\b|Twoje CV zostało wysłane\b/i;
+        const m = text.match(re);
+        return m ? { yes: true, reason: 'confirmation-text:' + String(m[0]).slice(0, 40) } : { yes: false };
+      } catch { return { yes: false }; }
+    });
+    if (autoSubmitted.yes) {
+      console.log(`[pracuj] Pracuj auto-submitted — on confirmation page (${autoSubmitted.reason}).`);
+      const evidence = await this.captureStep2Evidence(page, 'submitted-dziekujemy');
+      this._applyResult = { confirmation: 'submitted_dziekujemy', submitConfirmationScreenshot: evidence.screenshot };
+      console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
+      return;
     }
 
     const submitted = await page.evaluate(() => {

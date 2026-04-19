@@ -205,3 +205,42 @@ describe('PracujApplier — popup does not produce submitted confirmation', () =
     expect(applier._applyResult).toBeNull();
   });
 });
+
+describe('PracujApplier — _externalTakeover wins over dziekujemy hostname', () => {
+  test('when _externalTakeover set and page is on dziekujemy host, routes through external-filler not submitted_dziekujemy', async () => {
+    const popupUrl = 'https://careers.google.com/jobs/apply/789';
+    const page = makeMockPage({ popupUrl: null });
+
+    // Simulate: pracuj navigated the original tab to dziekujemy.pracuj.pl
+    page.url = () => 'https://dziekujemy.pracuj.pl/';
+    // goto navigates to the external URL — track it was called
+    const gotoUrls = [];
+    page.goto = async (url) => { gotoUrls.push(url); return; };
+    // evaluate: dziekujemy check returns yes=true IFF it runs before _externalTakeover check
+    // (which would be the old buggy ordering). With correct ordering, evaluate is never
+    // called for the dziekujemy check when _externalTakeover is set.
+    page.evaluate = function(fn) {
+      const src = fn.toString();
+      if (src.includes('dziekujemy') || src.includes('Udało się')) {
+        return Promise.resolve({ yes: true, reason: 'dziekujemy-host' });
+      }
+      return Promise.resolve(false);
+    };
+
+    const applier = makeApplier(page);
+    applier._externalTakeover = { url: popupUrl, urlBeforeContinue: 'https://www.pracuj.pl/praca/job-6', popup: true };
+    applier._currentQueueItem = { jobId: 'test-dziekujemy-override', jobUrl: 'https://www.pracuj.pl/praca/job-6' };
+    applier._applyResult = null;
+
+    try {
+      await applier.submitApplication(page);
+    } catch {
+      // Expected — external-filler hits missing page methods on the stub
+    }
+
+    // Must have navigated to the popup URL (external-takeover branch ran)
+    expect(gotoUrls).toContain(popupUrl);
+    // Must NOT have set submitted_dziekujemy (dziekujemy branch did not short-circuit)
+    expect(applier._applyResult?.confirmation).not.toBe('submitted_dziekujemy');
+  });
+});
