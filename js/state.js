@@ -48,11 +48,18 @@ const DEFAULT_PROFILE = {
   savedSearches: []
 };
 
-function loadState() {
+async function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     bookmarks = new Set(saved.bookmarks || []);
-    profile = { ...DEFAULT_PROFILE, ...(saved.profile || {}) };
+
+    let serverProfile = null;
+    try {
+      const r = await fetch('/api/profile');
+      if (r.ok) serverProfile = await r.json();
+    } catch { /* offline or missing — fall through */ }
+
+    profile = { ...DEFAULT_PROFILE, ...(saved.profile || {}), ...(serverProfile || {}) };
     profile.skills = migrateSkills(profile.skills);
     if (saved.jobStates) {
       for (const job of jobs) {

@@ -101,7 +101,7 @@ async function loadData() {
       await loadDataViaScript();
     }
   }
-  loadState();
+  await loadState();
   scoreAllJobs();
   injectSourceLogos();
   loadProfileForm();

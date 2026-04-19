@@ -214,6 +214,19 @@ function computeMatchScore(job) {
   const boosted = isCompanyBoosted(job.company);
   if (boosted) score += 10;
 
+  // Experience-gap penalty: job level vs profile level
+  const EXP_ORDER = ['intern', 'junior', 'mid', 'senior', 'lead'];
+  const jobRank = EXP_ORDER.indexOf((job.experience || '').toLowerCase());
+  const profRank = EXP_ORDER.indexOf((profile.experience || '').toLowerCase());
+  let expPenalty = 0;
+  if (jobRank >= 0 && profRank >= 0) {
+    const gap = jobRank - profRank;
+    if (gap === 1) expPenalty = 10;
+    else if (gap === 2) expPenalty = 25;
+    else if (gap >= 3) expPenalty = 40;
+  }
+  score -= expPenalty;
+
   const finalScore = Math.max(0, Math.min(100, Math.round(score)));
 
   job._scoreBreakdown = {
@@ -225,7 +238,10 @@ function computeMatchScore(job) {
     hasGowork: goworkScore !== null,
     langPenalty: Math.round(langPenalty * 15),
     descBonus,
-    boosted
+    boosted,
+    expPenalty,
+    jobExp: job.experience || null,
+    profileExp: profile.experience || null
   };
 
   return finalScore;
@@ -240,6 +256,7 @@ function scoreTooltip(job) {
   if (b.hasGowork) parts.push(`Rating: ${b.goworkRating.toFixed(1)}/5 → ${b.goworkScore}%`);
   if (b.descBonus !== 0) parts.push(`Desc bonus: ${b.descBonus > 0 ? '+' : ''}${b.descBonus}`);
   if (b.boosted) parts.push(`Boosted: +10`);
+  if (b.expPenalty > 0) parts.push(`Exp gap (${b.profileExp}→${b.jobExp}): -${b.expPenalty}`);
   const blend = b.hasGowork ? `${b.skillFit}%×70% + ${b.goworkScore}%×30%` : `${b.skillFit}% (skills only)`;
   parts.push(`Blend: ${blend} = ${job.matchScore}%`);
   return parts.join(' | ');
