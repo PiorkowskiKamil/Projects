@@ -332,8 +332,12 @@ if (preflight.status === 'fail') {
 }
 
 if (preflight.status !== 'fail') {
-  execFileSync('open', ['-a', 'Preview', pdfOut]);
-  console.log('Opened in Preview.');
+  if (process.env.CV_NO_OPEN === '1') {
+    console.log('CV_NO_OPEN=1 set — skipping Preview.');
+  } else {
+    execFileSync('open', ['-a', 'Preview', pdfOut]);
+    console.log('Opened in Preview.');
+  }
 } else {
   console.error('PDF not opened — fix the issues above and regenerate.');
 }
