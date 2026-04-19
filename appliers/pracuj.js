@@ -53,7 +53,7 @@ export class PracujApplier extends BaseApplier {
       }
       await this.submitApplication(page);
       const confirmation = await this.verifySubmission(page);
-      return { success: true, confirmation };
+      return { success: true, confirmation, ...this._applyResult };
     } catch (err) {
       if (err instanceof ApplyError) throw err;
       const screenshot = await this.captureError(page, queueItem.jobId);
@@ -241,11 +241,24 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Consent checkboxes checked');
 
     // Pracuj multi-step: click "Kontynuuj aplikowanie" if present.
-    // IMPORTANT: For many listings this button redirects to the employer's
-    // external ATS (Traffit/Workable/etc.), not to pracuj step 2. After the
-    // click we must check URL and delegate if we've been kicked out.
+    // IMPORTANT: For many listings this button opens a new employer ATS tab
+    // (target=_blank) OR redirects in the same tab. In the new-tab case pracuj
+    // lands on dziekujemy.pracuj.pl (its side of the record) while the real form
+    // sits in the new tab — we must detect this and delegate to external-filler.
     await this.humanDelay(1000, 2000);
     const urlBeforeContinue = page.url();
+
+    // Register popup listener BEFORE the click so the new-tab targetcreated event
+    // cannot be missed regardless of JS event loop timing.
+    let popupUrl = null;
+    const popupHandler = target => {
+      const url = target.url();
+      // Ignore about:blank and pracuj-internal targets
+      if (!url || url === 'about:blank' || url.includes('pracuj.pl')) return;
+      popupUrl = url;
+    };
+    page.browser().on('targetcreated', popupHandler);
+
     const continued = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button'));
       const btn = btns.find(b => {
@@ -255,18 +268,28 @@ export class PracujApplier extends BaseApplier {
       if (btn && !btn.disabled) { btn.click(); return true; }
       return false;
     });
+
     if (continued) {
       console.log('[pracuj] Clicked "Kontynuuj aplikowanie"');
-      // Give the click time to navigate (external redirect can take longer than internal step)
+
       try {
         await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 8000 });
-      } catch { /* no navigation — internal step 2 */ }
+      } catch { /* no navigation — internal step 2 */ } finally {
+        page.browser().off('targetcreated', popupHandler);
+      }
       await this.humanDelay(1500, 2500);
+
+      // New-tab popup opened → delegate to external-filler; pracuj's dziekujemy
+      // page is NOT a real submission confirmation.
+      if (popupUrl) {
+        console.log(`[pracuj] Kontynuuj opened new tab: ${popupUrl} — delegating to external-filler`);
+        this._externalTakeover = { url: popupUrl, urlBeforeContinue, popup: true };
+        return;
+      }
 
       const urlAfter = page.url();
       if (this.isExternalRedirect(urlAfter, this.portalDomain)) {
         console.log(`[pracuj] Redirected externally to ${urlAfter} — delegating to external-filler`);
-        // Signal to caller: pracuj did its part, external-filler takes over.
         this._externalTakeover = { url: urlAfter, urlBeforeContinue };
         return;
       }
@@ -285,6 +308,9 @@ export class PracujApplier extends BaseApplier {
           }
         });
       });
+    } else {
+      // No Kontynuuj button — detach the listener we registered before the evaluate.
+      page.browser().off('targetcreated', popupHandler);
     }
   }
 
@@ -336,6 +362,9 @@ export class PracujApplier extends BaseApplier {
     });
     if (autoSubmitted.yes) {
       console.log(`[pracuj] Pracuj auto-submitted — on confirmation page (${autoSubmitted.reason}).`);
+      const evidence = await this.captureStep2Evidence(page, 'submitted-dziekujemy');
+      this._applyResult = { confirmation: 'submitted_dziekujemy', submitConfirmationScreenshot: evidence.screenshot };
+      console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
       return;
     }
 
@@ -392,12 +421,15 @@ export class PracujApplier extends BaseApplier {
       });
 
       if (result.status === 'submitted') {
-        // Stash for orchestrator via applier.apply() return value.
-        this._applyResult = { confirmation: `submitted_external (${result.externalUrl})` };
+        const evidence = await this.captureStep2Evidence(page, 'submitted-external');
+        console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
+        this._applyResult = { confirmation: `submitted_external (${result.externalUrl})`, submitConfirmationScreenshot: evidence.screenshot };
         return;
       }
       if (result.status === 'submitted_no_confirmation') {
-        this._applyResult = { confirmation: `submitted_external_unverified (${result.externalUrl})` };
+        const evidence = await this.captureStep2Evidence(page, 'submitted-external-unverified');
+        console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
+        this._applyResult = { confirmation: `submitted_external_unverified (${result.externalUrl})`, submitConfirmationScreenshot: evidence.screenshot };
         return;
       }
       if (result.status === 'requires_registration') {
@@ -516,6 +548,9 @@ export class PracujApplier extends BaseApplier {
     }
 
     await this.humanDelay(2000, 3000);
+    const evidence = await this.captureStep2Evidence(page, 'submitted-step2');
+    this._applyResult = { submitConfirmationScreenshot: evidence.screenshot };
+    console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
   }
 
   /**

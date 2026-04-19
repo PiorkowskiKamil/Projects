@@ -524,11 +524,15 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
         const result = await Promise.race([applier.apply(item), watchdog]);
 
         const duration = Math.round((Date.now() - startTime) / 1000);
-        await updateQueueItemLocked(item.jobId, {
+        const successUpdate = {
           state: 'success',
           appliedAt: new Date().toISOString(),
           result: result.confirmation || 'submitted'
-        });
+        };
+        if (result.submitConfirmationScreenshot) {
+          successUpdate.submitConfirmationScreenshot = result.submitConfirmationScreenshot;
+        }
+        await updateQueueItemLocked(item.jobId, successUpdate);
 
         // Increment daily count
         await incrementDailyCountLocked();

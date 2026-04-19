@@ -2,6 +2,15 @@
 
 All notable changes to AI Job Hunter are documented here.
 
+## [Unreleased]
+
+### Fixed
+- **Pracuj popup detection on `Kontynuuj aplikowanie`** (`appliers/pracuj.js`) — registers a `targetcreated` listener before the click (mirroring `appliers/linkedin.js`); when the button opens the employer ATS in a new tab, delegates to external-filler via `_externalTakeover` instead of reporting success on pracuj's `dziekujemy.pracuj.pl` side. Root cause of today's Asseco Jr Cobol+Java+Spring run being reported as `submitted` with zero visual evidence.
+- **Mandatory post-submit screenshot on every pracuj success path** — `captureStep2Evidence` now fires on dziekujemy auto-submit, external submitted, external submitted-no-confirmation, and step-2 submit. Path stashed on `_applyResult.submitConfirmationScreenshot` and persisted to `data/apply-queue.json` via `updateQueueItemLocked` (orchestrator.js), so audit trail survives restart. Closes a CLAUDE.md Debugging Discipline rule #5 violation.
+
+### Added
+- `tests/pracuj-applier-popup.test.js` — regression coverage for popup → `_externalTakeover` + screenshot persistence on `_applyResult`.
+
 ## [1.2.0] - 2026-04-13
 
 ### Security
