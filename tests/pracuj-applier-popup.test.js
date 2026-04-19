@@ -206,6 +206,33 @@ describe('PracujApplier — popup does not produce submitted confirmation', () =
   });
 });
 
+describe('PracujApplier — Firecrawl prefetch on external takeover', () => {
+  test('submitApplication calls prefetchWithFirecrawl with the takeover URL', async () => {
+    const popupUrl = 'https://app.traffit.com/career/apply/999';
+    const page = makeMockPage({ popupUrl: null });
+
+    page.evaluate = function(fn) {
+      const src = fn.toString();
+      if (src.includes('dziekujemy') || src.includes('Udało się')) {
+        return Promise.resolve({ yes: false });
+      }
+      return Promise.resolve(false);
+    };
+
+    const applier = makeApplier(page);
+    applier._externalTakeover = { url: popupUrl, urlBeforeContinue: 'https://www.pracuj.pl/praca/job-99', popup: true };
+    applier._currentQueueItem = { jobId: 'test-prefetch', jobUrl: 'https://www.pracuj.pl/praca/job-99' };
+    applier._applyResult = null;
+
+    const prefetchedUrls = [];
+    applier.prefetchWithFirecrawl = async (u) => { prefetchedUrls.push(u); return { success: false }; };
+
+    try { await applier.submitApplication(page); } catch { /* external-filler will fail on stub */ }
+
+    expect(prefetchedUrls).toContain(popupUrl);
+  });
+});
+
 describe('PracujApplier — _externalTakeover wins over dziekujemy hostname', () => {
   test('when _externalTakeover set and page is on dziekujemy host, routes through external-filler not submitted_dziekujemy', async () => {
     const popupUrl = 'https://careers.google.com/jobs/apply/789';

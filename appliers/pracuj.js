@@ -340,6 +340,15 @@ export class PracujApplier extends BaseApplier {
     if (this._externalTakeover) {
       const { url } = this._externalTakeover;
 
+      // Pre-fetch the external ATS via Firecrawl to map form fields (mirrors linkedin.js:233-237)
+      try {
+        const prefetch = await this.prefetchWithFirecrawl(url);
+        if (prefetch.success) {
+          (this._currentQueueItem || {})._prefetchedFormFields = prefetch.formFields;
+          console.log(`[pracuj] Firecrawl pre-fetch: ${prefetch.formFields.length} form fields found`);
+        }
+      } catch { /* prefetch miss — continue */ }
+
       // Popup case: the page reference is still on pracuj's dziekujemy tab.
       // Navigate it to the external URL before invoking fillAndMaybeSubmit.
       if (this._externalTakeover.popup === true) {
