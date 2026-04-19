@@ -206,68 +206,30 @@ describe('PracujApplier — popup does not produce submitted confirmation', () =
   });
 });
 
-describe('PracujApplier — Firecrawl prefetch on external takeover', () => {
-  test('submitApplication calls prefetchWithFirecrawl with the takeover URL', async () => {
-    const popupUrl = 'https://app.traffit.com/career/apply/999';
-    const page = makeMockPage({ popupUrl: null });
-
-    page.evaluate = function(fn) {
-      const src = fn.toString();
-      if (src.includes('dziekujemy') || src.includes('Udało się')) {
-        return Promise.resolve({ yes: false });
-      }
-      return Promise.resolve(false);
-    };
-
-    const applier = makeApplier(page);
-    applier._externalTakeover = { url: popupUrl, urlBeforeContinue: 'https://www.pracuj.pl/praca/job-99', popup: true };
-    applier._currentQueueItem = { jobId: 'test-prefetch', jobUrl: 'https://www.pracuj.pl/praca/job-99' };
-    applier._applyResult = null;
-
-    const prefetchedUrls = [];
-    applier.prefetchWithFirecrawl = async (u) => { prefetchedUrls.push(u); return { success: false }; };
-
-    try { await applier.submitApplication(page); } catch { /* external-filler will fail on stub */ }
-
-    expect(prefetchedUrls).toContain(popupUrl);
-  });
-});
-
-describe('PracujApplier — _externalTakeover wins over dziekujemy hostname', () => {
-  test('when _externalTakeover set and page is on dziekujemy host, routes through external-filler not submitted_dziekujemy', async () => {
+describe('PracujApplier — external takeover bails for human review', () => {
+  test('submitApplication throws requires_human_review with the external URL when _externalTakeover is set', async () => {
     const popupUrl = 'https://careers.google.com/jobs/apply/789';
     const page = makeMockPage({ popupUrl: null });
-
-    // Simulate: pracuj navigated the original tab to dziekujemy.pracuj.pl
     page.url = () => 'https://dziekujemy.pracuj.pl/';
-    // goto navigates to the external URL — track it was called
-    const gotoUrls = [];
-    page.goto = async (url) => { gotoUrls.push(url); return; };
-    // evaluate: dziekujemy check returns yes=true IFF it runs before _externalTakeover check
-    // (which would be the old buggy ordering). With correct ordering, evaluate is never
-    // called for the dziekujemy check when _externalTakeover is set.
-    page.evaluate = function(fn) {
-      const src = fn.toString();
-      if (src.includes('dziekujemy') || src.includes('Udało się')) {
-        return Promise.resolve({ yes: true, reason: 'dziekujemy-host' });
-      }
-      return Promise.resolve(false);
-    };
+    page.evaluate = () => Promise.resolve({ yes: true, reason: 'dziekujemy-host' });
 
     const applier = makeApplier(page);
     applier._externalTakeover = { url: popupUrl, urlBeforeContinue: 'https://www.pracuj.pl/praca/job-6', popup: true };
-    applier._currentQueueItem = { jobId: 'test-dziekujemy-override', jobUrl: 'https://www.pracuj.pl/praca/job-6' };
+    applier._currentQueueItem = { jobId: 'test-bail', jobUrl: 'https://www.pracuj.pl/praca/job-6' };
     applier._applyResult = null;
 
+    let thrown = null;
     try {
       await applier.submitApplication(page);
-    } catch {
-      // Expected — external-filler hits missing page methods on the stub
+    } catch (err) {
+      thrown = err;
     }
 
-    // Must have navigated to the popup URL (external-takeover branch ran)
-    expect(gotoUrls).toContain(popupUrl);
-    // Must NOT have set submitted_dziekujemy (dziekujemy branch did not short-circuit)
+    expect(thrown).not.toBeNull();
+    expect(thrown.errorType).toBe('requires_human_review');
+    expect(thrown.externalUrl).toBe(popupUrl);
+    expect(thrown.requiresHuman).toBe(true);
+    expect(thrown.retryable).toBe(false);
     expect(applier._applyResult?.confirmation).not.toBe('submitted_dziekujemy');
   });
 });

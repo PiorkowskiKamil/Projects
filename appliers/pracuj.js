@@ -1,9 +1,5 @@
 // Pracuj.pl applier — leverages existing Puppeteer+stealth infrastructure
 import { BaseApplier, ApplyError } from './base.js';
-import { fillAndMaybeSubmit } from './external-filler.js';
-import { mkdirSync, readFileSync, existsSync } from 'fs';
-import { dirname, resolve, isAbsolute } from 'path';
-import { fileURLToPath } from 'url';
 
 export class PracujApplier extends BaseApplier {
   constructor(portal, credentials, browser) {
@@ -332,175 +328,25 @@ export class PracujApplier extends BaseApplier {
     console.log('[pracuj] Submitting application...');
     await this.humanDelay(500, 1000);
 
-    // If fillApplication flagged an external takeover, hand off to the generic
-    // external filler now. Must be checked BEFORE the dziekujemy hostname check
-    // because when Kontynuuj opens a popup, pracuj navigates the original tab to
-    // dziekujemy.pracuj.pl (its half of the record) — without this ordering the
-    // dziekujemy branch fires first and the external form is never filled.
+    // If fillApplication flagged an external takeover, bail immediately with
+    // the external URL so the human can submit it themselves. We do not try to
+    // auto-fill third-party ATSes — reliability on arbitrary employer portals
+    // is too low to be worth the API cost + false-positive risk.
     if (this._externalTakeover) {
       const { url } = this._externalTakeover;
-
-      // Pre-fetch the external ATS via Firecrawl to map form fields (mirrors linkedin.js:233-237)
-      try {
-        const prefetch = await this.prefetchWithFirecrawl(url);
-        if (prefetch.success) {
-          (this._currentQueueItem || {})._prefetchedFormFields = prefetch.formFields;
-          console.log(`[pracuj] Firecrawl pre-fetch: ${prefetch.formFields.length} form fields found`);
-        }
-      } catch { /* prefetch miss — continue */ }
-
-      // Popup case: the page reference is still on pracuj's dziekujemy tab.
-      // Navigate it to the external URL before invoking fillAndMaybeSubmit.
-      if (this._externalTakeover.popup === true) {
-        await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
-        await this.dismissCookies(page);
-        await this.humanDelay(500, 1000);
-      }
-      const queueItem = this._currentQueueItem || {};
-      const __dirname = dirname(fileURLToPath(import.meta.url));
-      const projectRoot = resolve(__dirname, '..');
-      const screenshotDir = resolve(projectRoot, 'data', 'errors');
-      mkdirSync(screenshotDir, { recursive: true });
-
-      // Load profile from disk (not carried on queue item)
-      let profile = {};
-      try {
-        const profilePath = resolve(projectRoot, 'data', 'profile.json');
-        if (existsSync(profilePath)) profile = JSON.parse(readFileSync(profilePath, 'utf8'));
-      } catch (e) { console.warn('[pracuj] profile load failed:', e.message); }
-
-      // Load job from jobs.json for salary / title context
-      let job = { title: queueItem.jobTitle || '', company: queueItem.jobCompany || '' };
-      try {
-        const jobsPath = resolve(projectRoot, 'data', 'jobs.json');
-        if (existsSync(jobsPath) && queueItem.jobId) {
-          const all = JSON.parse(readFileSync(jobsPath, 'utf8'));
-          const found = (all.jobs || []).find(j => j.id === queueItem.jobId);
-          if (found) job = found;
-        }
-      } catch (e) { console.warn('[pracuj] job load failed:', e.message); }
-
-      const cvRel = queueItem.cvPdfPath;
-      const cvPdfPath = cvRel ? (isAbsolute(cvRel) ? cvRel : resolve(projectRoot, cvRel)) : null;
-      const coverLetterText = queueItem.coverLetter || '';
-
-      console.log(`[pracuj] External takeover — filling ${url}`);
-      const result = await fillAndMaybeSubmit({
-        page,
-        queueItem: queueItem || {},
-        profile: profile || {},
-        job: job || {},
-        cvPdfPath,
-        coverLetterText,
-        screenshotDir,
-        autoSubmit: true
-      });
-      console.log(`[pracuj] External filler result: ${result.status}`, {
-        filled: result.fieldsFilled?.length,
-        skipped: result.fieldsSkipped?.length,
-        requiredUnfilled: result.requiredUnfilled?.length,
-        consent: `${result.consentTicked}/${result.consentTotal}`,
-        url: result.externalUrl
-      });
-
-      if (result.status === 'submitted') {
-        const evidence = await this.captureStep2Evidence(page, 'submitted-external');
-        console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
-        this._applyResult = { confirmation: `submitted_external (${result.externalUrl})`, submitConfirmationScreenshot: evidence.screenshot };
-        return;
-      }
-      if (result.status === 'submitted_no_confirmation') {
-        const evidence = await this.captureStep2Evidence(page, 'submitted-external-unverified');
-        console.log(`[pracuj] Submit confirmation screenshot: ${evidence.screenshot}`);
-        this._applyResult = { confirmation: `submitted_external_unverified (${result.externalUrl})`, submitConfirmationScreenshot: evidence.screenshot };
-        return;
-      }
-      if (result.status === 'requires_registration') {
-        // Registration wall — bail cleanly, carry metadata for the UI + resume flow.
-        throw new ApplyError(
-          `External ATS requires registration (url=${result.externalUrl}, ats=${result.atsFamily})`,
-          {
-            portal: this.portal,
-            retryable: false,
-            requiresHuman: true,
-            errorType: 'requires_registration',
-            screenshot: result.screenshot,
-            externalUrl: result.externalUrl,
-            atsFamily: result.atsFamily,
-            htmlSnapshot: result.htmlSnapshot,
-            evidence: result.evidence
-          }
-        );
-      }
-      if (result.status === 'requires_human_review') {
-        // Pattern D: low-confidence fills on required fields. Surface for Kamil
-        // to verify in the browser before clicking Wyślij himself.
-        throw new ApplyError(
-          `External form filled with low-confidence answers — human review needed (url=${result.externalUrl})`,
-          {
-            portal: this.portal,
-            retryable: false,
-            requiresHuman: true,
-            errorType: 'requires_human_review',
-            screenshot: result.screenshot,
-            externalUrl: result.externalUrl,
-            evidence: result.reason
-          }
-        );
-      }
-      // Fix (team audit #7): explicit status → errorType mapping instead of a
-      // catch-all `external` non-retryable. Previously any external-filler bail
-      // was treated the same, losing the retry opportunity on transient DOM
-      // races (`no_submit_button`) and hiding CAPTCHA as a distinct cause.
-      if (result.status === 'captcha_bail') {
-        throw new ApplyError(
-          `External ATS CAPTCHA at ${result.externalUrl}`,
-          {
-            portal: this.portal,
-            retryable: false,
-            requiresHuman: true,
-            errorType: 'captcha',
-            screenshot: result.screenshot
-          }
-        );
-      }
-      if (result.status === 'no_submit_button') {
-        // Transient — ATS may have been mid-navigation when we scanned. Worth a retry.
-        throw new ApplyError(
-          `External form had no Submit button (url=${result.externalUrl})`,
-          {
-            portal: this.portal,
-            retryable: true,
-            requiresHuman: false,
-            errorType: 'network',
-            screenshot: result.screenshot
-          }
-        );
-      }
-      if (result.status === 'partial_fill' || result.status === 'filled_awaiting_review') {
-        // Required fields we couldn't confidently fill OR auto-submit disabled.
-        // Not a portal fault; not retryable without human input.
-        throw new ApplyError(
-          `External form incomplete (status=${result.status}, url=${result.externalUrl})`,
-          {
-            portal: this.portal,
-            retryable: false,
-            requiresHuman: true,
-            errorType: 'external',
-            screenshot: result.screenshot,
-            externalUrl: result.externalUrl
-          }
-        );
-      }
-      // Anything truly unknown — classify as external non-retryable and surface status.
+      const evidence = await this.captureStep2Evidence(page, 'external-takeover-bail');
+      console.log(`[pracuj] External takeover — NOT filling. Human must apply at: ${url}`);
       throw new ApplyError(
-        `External-form filler bailed with status=${result.status} (url=${result.externalUrl})`,
+        `Redirects to external site — apply manually at ${url}`,
         {
           portal: this.portal,
           retryable: false,
           requiresHuman: true,
-          errorType: 'external',
-          screenshot: result.screenshot
+          errorType: 'requires_human_review',
+          screenshot: evidence.screenshot,
+          externalUrl: url,
+          htmlSnapshot: evidence.html,
+          evidence: `domInventory=${evidence.json}`
         }
       );
     }
