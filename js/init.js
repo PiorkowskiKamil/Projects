@@ -1,7 +1,50 @@
 // ── Bootstrap: wire up all event listeners ────────────────────
 
+async function initApiKeyBanner() {
+  const banner = document.getElementById('apiKeyBanner');
+  const form = document.getElementById('apiKeyForm');
+  const input = document.getElementById('apiKeyInput');
+  const status = document.getElementById('apiKeyBannerStatus');
+  if (!banner || !form) return;
+
+  try {
+    const r = await fetch('/api/health');
+    if (r.ok) {
+      const s = await r.json();
+      if (!s.apiKeyConfigured) banner.style.display = 'flex';
+    }
+  } catch { /* server offline — leave banner hidden */ }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const apiKey = input.value.trim();
+    if (apiKey.length < 10) {
+      status.textContent = 'Too short';
+      return;
+    }
+    status.textContent = 'Saving…';
+    try {
+      const r = await fetch('/api/anthropic-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey })
+      });
+      if (r.ok) {
+        banner.style.display = 'none';
+        input.value = '';
+      } else {
+        const err = await r.json().catch(() => ({}));
+        status.textContent = err.error || `HTTP ${r.status}`;
+      }
+    } catch (err) {
+      status.textContent = err.message || 'Network error';
+    }
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   loadData();
+  initApiKeyBanner();
 
   // Search (debounced — resets pagination)
   const debouncedSearchRender = debounce(() => { visibleCount = 50; render(); }, 300);

@@ -11,6 +11,7 @@ function getFiltered() {
   const exps = getCheckedValues('filterExperience');
   const contracts = getCheckedValues('filterContract');
   const statuses = getCheckedValues('filterStatus');
+  const companySizes = getCheckedValues('filterCompanySize');
   const sources = [...document.querySelectorAll('.source-toggle.active')].map(b => b.dataset.source);
   const minRatingEl = document.querySelector('input[name="minRating"]:checked');
   const minRating = minRatingEl?.value ? parseFloat(minRatingEl.value) : null;
@@ -43,6 +44,7 @@ function getFiltered() {
       if (job.status === 'expired' || job.status === 'hidden') return false;
     }
     if (sources.length && !sources.includes(job.source)) return false;
+    if (companySizes.length && !companySizes.includes(job.companySize || 'unknown')) return false;
     if (applyProfileFilters && profileMinSalary > 0 && job.salaryMax && job.salaryMax < profileMinSalary) return false;
     if (applyProfileFilters && profileType !== 'any' && job.type !== profileType) return false;
     if (minRating || hideUnrated) {
@@ -98,6 +100,7 @@ function updateFilterCounts() {
     counts['status-' + j.status] = (counts['status-' + j.status] || 0) + 1;
     counts['source-' + j.source] = (counts['source-' + j.source] || 0) + 1;
     if (!j.goworkRating) counts['rating-unrated'] = (counts['rating-unrated'] || 0) + 1;
+    counts['size-' + (j.companySize || 'unknown')] = (counts['size-' + (j.companySize || 'unknown')] || 0) + 1;
   });
 
   document.querySelectorAll('.filter-count').forEach(el => {
@@ -136,6 +139,8 @@ function getActiveFilterLabels() {
   if (statuses.length) labels.push(statuses.map(s => capitalize(s)).join(', '));
   const sources = [...document.querySelectorAll('.source-toggle.active')].map(b => b.dataset.source);
   if (sources.length) labels.push(sources.join(', '));
+  const companySizes = getCheckedValues('filterCompanySize');
+  if (companySizes.length) labels.push(companySizes.map(s => s.replace('_', ' ')).join(', '));
   const rating = document.querySelector('input[name="minRating"]:checked');
   if (rating && rating.value !== '') labels.push('Rating ' + rating.value + '+');
   if (document.getElementById('hideUnrated')?.checked) labels.push('Hide unrated');
@@ -184,6 +189,7 @@ function captureFilterState() {
     contracts: getCheckedValues('filterContract'),
     statuses: getCheckedValues('filterStatus'),
     sources: [...document.querySelectorAll('.source-toggle.active')].map(b => b.dataset.source),
+    companySizes: getCheckedValues('filterCompanySize'),
     minRating: document.querySelector('input[name="minRating"]:checked')?.value || '',
     hideUnrated: document.getElementById('hideUnrated')?.checked || false,
     sort: document.querySelector('input[name="sortBy"]:checked')?.value || 'score-desc',
@@ -199,7 +205,7 @@ function applyFilterStateNoRender(preset) {
   if (!preset) return;
   document.getElementById('searchInput').value = preset.search || '';
 
-  for (const [containerId, values] of [['filterType', preset.types], ['filterExperience', preset.exps], ['filterContract', preset.contracts], ['filterStatus', preset.statuses]]) {
+  for (const [containerId, values] of [['filterType', preset.types], ['filterExperience', preset.exps], ['filterContract', preset.contracts], ['filterStatus', preset.statuses], ['filterCompanySize', preset.companySizes]]) {
     const container = document.getElementById(containerId);
     if (!container) continue;
     container.querySelectorAll('input[type="checkbox"]').forEach(cb => {

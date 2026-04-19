@@ -32,6 +32,20 @@
 
   <!-- Main content area -->
   <div class="main-content">
+
+  <!-- Anthropic API key banner (shown when no key is configured server-side) -->
+  <div id="apiKeyBanner" class="api-key-banner" style="display:none" role="alert">
+    <span class="api-key-banner__msg">
+      <span class="material-symbols-outlined" aria-hidden="true">key</span>
+      Anthropic API key required for AI features. Stored in-memory until server restart.
+    </span>
+    <form id="apiKeyForm" class="api-key-banner__form" autocomplete="off">
+      <input type="password" id="apiKeyInput" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" required>
+      <button type="submit">Save</button>
+    </form>
+    <span id="apiKeyBannerStatus" class="api-key-banner__status" aria-live="polite"></span>
+  </div>
+
   <header style="background: rgba(14, 14, 14, 0.7); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);">
     <div class="header-top">
       <div class="search-bar">
@@ -126,6 +140,17 @@
         </div>
         <div class="filter-options" style="margin-top:4px">
           <label><input type="checkbox" id="hideUnrated"><span>Hide unrated</span><span class="filter-count" data-count="rating-unrated"></span></label>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Company Size</div>
+        <div class="filter-options" id="filterCompanySize">
+          <label><input type="checkbox" value="very_small"><span>Very small (&lt;10)</span><span class="filter-count" data-count="size-very_small"></span></label>
+          <label><input type="checkbox" value="small"><span>Small (10-49)</span><span class="filter-count" data-count="size-small"></span></label>
+          <label><input type="checkbox" value="medium"><span>Medium (50-99)</span><span class="filter-count" data-count="size-medium"></span></label>
+          <label><input type="checkbox" value="big"><span>Big (100+)</span><span class="filter-count" data-count="size-big"></span></label>
+          <label><input type="checkbox" value="unknown"><span>Unknown</span><span class="filter-count" data-count="size-unknown"></span></label>
         </div>
       </div>
 
@@ -466,6 +491,17 @@
           <span class="queue-count" id="approvedCount">0</span>
         </h3>
         <div class="queue-cards" id="approvedCards"></div>
+      </div>
+
+      <!-- Pending manual registration (V1: employer ATS requires sign-up) -->
+      <div class="queue-section">
+        <h3 class="queue-section-title">
+          <span>Pending Manual Registration</span>
+          <span class="queue-count" id="pendingRegCount">0</span>
+        </h3>
+        <div class="queue-cards" id="pendingRegCards">
+          <p class="queue-empty">None. Jobs where the employer's ATS requires a sign-in/sign-up will appear here.</p>
+        </div>
       </div>
 
       <!-- Recent Results -->

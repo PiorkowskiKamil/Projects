@@ -31,7 +31,8 @@ function renderAutoApply() {
 
   const pendingItems = applyQueue.filter(q => ['queued', 'generating', 'ready', 'gen_failed'].includes(q.state));
   const approvedItems = applyQueue.filter(q => ['approved', 'applying'].includes(q.state));
-  const doneItems = applyQueue.filter(q => ['success', 'failed'].includes(q.state));
+  const pendingRegItems = applyQueue.filter(q => q.state === 'requires_registration');
+  const doneItems = applyQueue.filter(q => ['success', 'failed', 'skipped'].includes(q.state));
 
   document.getElementById('pendingCount').textContent = pendingItems.length;
   document.getElementById('approvedCount').textContent = approvedItems.length;
@@ -49,6 +50,20 @@ function renderAutoApply() {
     approvedEl.innerHTML = '<div class="empty-state"><span class="material-symbols-outlined">done_all</span><h3>No approved jobs</h3><p>Approve queued jobs to move them here</p></div>';
   } else {
     approvedEl.innerHTML = approvedItems.map(item => renderQueueCard(item, 'approved')).join('');
+  }
+
+  // Pending manual registration (V1 — employer ATS requires sign-up)
+  // All dynamic fields inside renderPendingRegCard are routed through esc(),
+  // matching the existing renderQueueCard pattern. DOMPurify is also loaded
+  // at page scope as a belt-and-suspenders guard against future regressions.
+  const pendingRegEl = document.getElementById('pendingRegCards');
+  const pendingRegCountEl = document.getElementById('pendingRegCount');
+  if (pendingRegCountEl) pendingRegCountEl.textContent = String(pendingRegItems.length);
+  if (pendingRegEl) {
+    const raw = pendingRegItems.length === 0
+      ? '<p class="queue-empty">None. Jobs where the employer&apos;s ATS requires a sign-in/sign-up will appear here.</p>'
+      : pendingRegItems.map(renderPendingRegCard).join('');
+    pendingRegEl.innerHTML = (typeof DOMPurify !== 'undefined') ? DOMPurify.sanitize(raw) : raw;
   }
 
   const historyEl = document.getElementById('historyCards');
@@ -754,3 +769,109 @@ function applyConflictResolutions() {
   document.getElementById('syncConflictModal').style.display = 'none';
   showToast('Profile updated from sync', 'success');
 }
+
+// ── Pending manual registration (V1) ─────────────────────────
+// Flow: each job here has already been detected as requiring a sign-in/up wall.
+// Kamil clicks [Open to register] → server launches visible puppeteer with a
+// per-ATS profile. Kamil registers in that window, clicks [I'm registered,
+// continue] → server re-invokes the external-filler using the now-authenticated
+// session. V2 will automate both steps via credentials + Gmail IMAP.
+
+function renderPendingRegCard(item) {
+  const title = esc(item.jobTitle || '(no title)');
+  const company = esc(item.jobCompany || '');
+  const ats = esc(item.atsFamily || 'unknown');
+  // Fix for validator finding #2: safeHttpUrl() strips javascript: / data: /
+  // file: URLs at attribute-construction time. Belt-and-suspenders with
+  // DOMPurify in renderAutoApply — so href sanitisation no longer depends on
+  // DOMPurify loading successfully.
+  const safeUrl = safeHttpUrl(item.externalUrl || '') || '';
+  const extUrlAttr = esc(safeUrl); // for href / data-url (protocol already checked)
+  const extUrlHuman = esc((item.externalUrl || '').slice(0, 70));
+  const detectedAt = item.detectedAt ? new Date(item.detectedAt).toLocaleString('en-GB') : '';
+  const openedAt = item.openedForRegistrationAt ? new Date(item.openedForRegistrationAt).toLocaleTimeString('en-GB') : null;
+  const alreadyOpened = !!openedAt;
+  // If the URL failed the safe-URL check, block external-link actions entirely
+  // rather than rendering a dead-or-dangerous anchor.
+  const urlIsSafe = !!safeUrl;
+
+  return `<div class="queue-card pending-reg-card">
+    <div class="queue-card-head">
+      <div>
+        <div class="queue-card-title">${title}</div>
+        <div class="queue-card-company">${company} &middot; <span class="ats-tag">${ats}</span></div>
+      </div>
+      <span class="state-badge state-requires_registration">Needs registration</span>
+    </div>
+    <div class="queue-card-body">
+      <div class="reg-url">${extUrlHuman}${(item.externalUrl || '').length > 70 ? '…' : ''}</div>
+      ${detectedAt ? `<div class="reg-meta">Detected: ${detectedAt}</div>` : ''}
+      ${alreadyOpened ? `<div class="reg-meta">Browser opened at: ${openedAt}</div>` : ''}
+      ${!urlIsSafe ? `<div class="reg-meta reg-warn">⚠ External URL rejected (non-http/https). Actions disabled.</div>` : ''}
+      ${ats === 'workday' ? `<div class="reg-meta reg-warn" title="Workday session tokens expire between navigation steps. If Resume fails, open the URL in your own browser and finish the application there.">⚠ Workday: Resume may fail. Use 'Open in my browser' as fallback.</div>` : ''}
+    </div>
+    <div class="queue-card-actions">
+      ${urlIsSafe ? (alreadyOpened
+        ? `<button class="btn-primary" data-action="resume-registration" data-jobid="${esc(item.jobId)}">I'm registered, continue</button>`
+        : `<button class="btn-primary" data-action="open-registration" data-jobid="${esc(item.jobId)}">Open to register</button>`) : ''}
+      ${urlIsSafe ? `<a class="btn-secondary" href="${extUrlAttr}" target="_blank" rel="noopener noreferrer">Open in my browser</a>` : ''}
+      <button class="btn-subtle" data-action="skip-registration" data-jobid="${esc(item.jobId)}">Skip</button>
+    </div>
+  </div>`;
+}
+
+async function handleOpenForRegistration(jobId) {
+  try {
+    const res = await fetch(`/api/apply-queue/${encodeURIComponent(jobId)}/open-for-registration`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'open failed');
+    showToast('Browser opened. Register there, then click "I\'m registered".', 'success');
+  } catch (e) {
+    showToast('Open failed: ' + e.message, 'error');
+  }
+  await loadApplyQueue();
+}
+
+async function handleResumeRegistration(jobId) {
+  const btn = document.querySelector(`[data-action="resume-registration"][data-jobid="${CSS.escape(jobId)}"]`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Resuming…'; }
+  try {
+    const res = await fetch(`/api/apply-queue/${encodeURIComponent(jobId)}/resume-external`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'resume failed');
+    if (data.ok === false && data.status === 'requires_registration') {
+      showToast('Still on the registration page. Finish there, then retry.', 'warning');
+    } else if (data.status === 'submitted' || data.status === 'submitted_no_confirmation') {
+      showToast('Application submitted.', 'success');
+    } else {
+      showToast(`Resume finished with status: ${data.status}`, 'warning');
+    }
+  } catch (e) {
+    showToast('Resume failed: ' + e.message, 'error');
+  }
+  await loadApplyQueue();
+}
+
+async function handleSkipRegistration(jobId) {
+  if (!confirm('Skip this job? It will be marked as declined.')) return;
+  try {
+    const res = await fetch(`/api/apply-queue/${encodeURIComponent(jobId)}/skip-registration`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'skip failed');
+    showToast('Skipped.', 'success');
+  } catch (e) {
+    showToast('Skip failed: ' + e.message, 'error');
+  }
+  await loadApplyQueue();
+}
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-action]');
+  if (!t) return;
+  const jobId = t.getAttribute('data-jobid');
+  switch (t.getAttribute('data-action')) {
+    case 'open-registration':    handleOpenForRegistration(jobId); break;
+    case 'resume-registration':  handleResumeRegistration(jobId); break;
+    case 'skip-registration':    handleSkipRegistration(jobId); break;
+  }
+});
