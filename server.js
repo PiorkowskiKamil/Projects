@@ -468,6 +468,7 @@ app.post('/api/scrape', scrapeLimiter, async (req, res) => {
   try {
     const result = await runScrape(null, { customQuery, searchKeywords });
     stampExpireReasonsAndDetectReposts();
+    enrichJobDescriptions().catch(err => console.error('[enrich-desc] Post-scrape enrichment error:', err.message));
     res.json({ status: 'completed', ...result });
   } catch (err) {
     res.status(500).json({ status: 'failed', error: err.message, code: 'SCRAPE_ERROR' });
@@ -624,6 +625,244 @@ function normalizeBaseSalary(baseSalary) {
   }
 }
 
+// ── Description fetch (shared by modal API and background enrichment) ──
+const DESCRIPTION_FETCH_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+
+async function fetchDescriptionData(url) {
+  // JustJoin.it: SSR page has rich HTML description
+  if (url.includes('justjoin.it/offers/')) {
+    const slug = url.split('/offers/')[1];
+    const pageRes = await fetch(`https://justjoin.it/job-offer/${slug}`, {
+      headers: { 'User-Agent': DESCRIPTION_FETCH_UA },
+      redirect: 'follow'
+    });
+    if (pageRes.ok) {
+      const html = await pageRes.text();
+      const $ = cheerio.load(html);
+
+      let jjSalary = null;
+      try {
+        const ndEl = $('#__NEXT_DATA__');
+        if (ndEl.length) {
+          const nd = JSON.parse(ndEl.html());
+          const offer = nd.props?.pageProps?.offer || nd.props?.pageProps?.initialData?.offer;
+          if (offer?.employmentTypes?.length) {
+            const et = offer.employmentTypes[0];
+            const min = et.fromPln || et.from || null;
+            const max = et.toPln || et.to || null;
+            if (min || max) jjSalary = { min, max };
+          }
+        }
+      } catch { /* ignore */ }
+
+      const candidates = $('div.MuiBox-root').filter((i, el) => {
+        const h = $(el).html() || '';
+        return h.includes('<p') && (h.includes('<strong>') || h.includes('<ul>')) && h.length > 200 && h.length < 30000;
+      }).toArray().sort((a, b) => ($(a).html() || '').length - ($(b).html() || '').length);
+      if (candidates.length) {
+        const resp = { description: $(candidates[0]).html(), source: 'ssr' };
+        if (jjSalary) resp.salary = jjSalary;
+        return resp;
+      }
+      if (jjSalary) {
+        return { description: '', source: 'ssr', salary: jjSalary };
+      }
+    }
+  }
+
+  // Pracuj.pl: extract structured sections from __NEXT_DATA__
+  // Uses Firecrawl (Playwright-based) because Cloudflare blocks curl/Node.js fetch via TLS fingerprinting
+  if (url.includes('pracuj.pl/praca/')) {
+    let html = null;
+    try {
+      html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
+    } catch (err) {
+      console.error('[desc] Pracuj.pl Firecrawl fetch failed:', err.message);
+    }
+    if (!html) {
+      console.warn(`[desc] Pracuj.pl: empty response from Firecrawl for ${url}`);
+    } else {
+      const $ = cheerio.load(html);
+      const nextData = $('#__NEXT_DATA__');
+      if (!nextData.length) {
+        console.warn(`[desc] Pracuj.pl: no __NEXT_DATA__ in response for ${url}`);
+      } else {
+        try {
+          const nd = JSON.parse(nextData.html());
+          const offer = nd.props?.pageProps?.dehydratedState?.queries?.[0]?.state?.data;
+          if (offer) {
+            let pracujSalary = null;
+            const salaryText = offer.salaryDisplayText
+              || offer.offers?.find(o => o.salaryDisplayText)?.salaryDisplayText
+              || offer.offers?.find(o => o.salary)?.salary
+              || offer.salary
+              || '';
+            if (salaryText) {
+              const parsed = parseSalaryText(salaryText);
+              if (parsed.min || parsed.max) pracujSalary = parsed;
+            }
+
+            if (!offer.sections) {
+              console.warn(`[desc] Pracuj.pl: no sections in __NEXT_DATA__ for ${url}`);
+              if (pracujSalary) return { description: '', source: 'next-data', salary: pracujSalary };
+            } else {
+              let desc = '';
+              for (const section of offer.sections) {
+                if (section.title) desc += `<h3>${section.title}</h3>`;
+                const model = section.model || {};
+                if (model.paragraphs) {
+                  desc += model.paragraphs.filter(p => p.trim()).map(p => `<p>${p}</p>`).join('');
+                }
+                if (model.bullets) {
+                  desc += '<ul>' + model.bullets.map(b => `<li>${b}</li>`).join('') + '</ul>';
+                }
+                const allItems = [...(model.items || []), ...(model.customItems || [])];
+                if (allItems.length) {
+                  desc += '<ul>' + allItems.map(it => `<li>${typeof it === 'string' ? it : it.name || ''}</li>`).join('') + '</ul>';
+                }
+                for (const sub of (section.subSections || [])) {
+                  if (sub.title) desc += `<h4>${sub.title}</h4>`;
+                  const sm = sub.model || {};
+                  if (sm.bullets) desc += '<ul>' + sm.bullets.map(b => `<li>${b}</li>`).join('') + '</ul>';
+                  const subItems = [...(sm.items || []), ...(sm.customItems || [])];
+                  if (subItems.length) desc += '<ul>' + subItems.map(it => `<li>${typeof it === 'string' ? it : it.name || ''}</li>`).join('') + '</ul>';
+                }
+              }
+              if (desc.length > 100) {
+                const resp = { description: desc, source: 'next-data' };
+                if (pracujSalary) resp.salary = pracujSalary;
+                return resp;
+              }
+            }
+          }
+        } catch { /* ignore parse errors */ }
+      }
+    }
+  }
+
+  // Generic fallback: fetch the page and try multiple extraction strategies
+  const htmlRes = await fetch(url, {
+    headers: { 'User-Agent': DESCRIPTION_FETCH_UA },
+    redirect: 'follow'
+  });
+  if (!htmlRes.ok) return { description: '', source: 'none' };
+  const html = await htmlRes.text();
+  const $ = cheerio.load(html);
+
+  // Strategy 1: JSON-LD JobPosting schema
+  let ldDescription = '';
+  let ldSalary = null;
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      const ld = JSON.parse($(el).html());
+      const items = ld['@graph'] || (Array.isArray(ld) ? ld : [ld]);
+      for (const item of items) {
+        if (item['@type'] === 'JobPosting') {
+          if (item.description && !ldDescription) ldDescription = item.description;
+          if (item.baseSalary && !ldSalary) ldSalary = normalizeBaseSalary(item.baseSalary);
+          if (ldDescription && ldSalary) return false;
+        }
+      }
+    } catch { /* ignore */ }
+  });
+  if (ldDescription) {
+    const resp = { description: ldDescription, source: 'ld+json' };
+    if (ldSalary) resp.salary = ldSalary;
+    return resp;
+  }
+
+  // Strategy 2: Common job description selectors
+  const selectors = [
+    '[data-testid="job-description"]',
+    '.job-description', '.offer-description', '.description-content',
+    '[class*="description"]', 'article'
+  ];
+  for (const sel of selectors) {
+    const el = $(sel).first();
+    if (el.length && el.html().length > 100) {
+      return { description: el.html(), source: 'selector' };
+    }
+  }
+
+  return { description: '', source: 'none' };
+}
+
+// ── Background description enrichment ─────────────────────────
+const DATA_PATH_DESC = join(__dirname, 'data', 'jobs.json');
+
+async function enrichJobDescriptions({ force = false } = {}) {
+  let data;
+  try {
+    data = JSON.parse(readFileSync(DATA_PATH_DESC, 'utf-8'));
+  } catch {
+    return;
+  }
+  const jobs = data.jobs || [];
+  const cache = loadDescriptionCache();
+
+  const toEnrich = jobs.filter(j => {
+    if (!j.url?.startsWith('http')) return false;
+    if (!force && (j.description || '').length >= 200) return false;
+    if (!force && cache[j.url] && (Date.now() - cache[j.url].cachedAt) < DESCRIPTION_CACHE_TTL_MS) return false;
+    return true;
+  });
+
+  if (toEnrich.length === 0) return;
+  console.log(`[enrich-desc] Starting enrichment for ${toEnrich.length} jobs`);
+
+  const pracujJobs = toEnrich.filter(j => j.url.includes('pracuj.pl'));
+  const otherJobs  = toEnrich.filter(j => !j.url.includes('pracuj.pl'));
+
+  let done = 0;
+  const total = toEnrich.length;
+
+  async function processOne(job) {
+    try {
+      const result = await fetchDescriptionData(job.url);
+      if (result.description && result.description.length > 100) {
+        job.description = result.description;
+        let c = loadDescriptionCache();
+        c[job.url] = { data: result, cachedAt: Date.now() };
+        c = pruneDescriptionCache(c);
+        saveDescriptionCache(c);
+      }
+    } catch (err) {
+      console.warn(`[enrich-desc] Failed for ${job.url}: ${err.message}`);
+    }
+    done++;
+    if (done % 5 === 0 || done === total) {
+      console.log(`[enrich-desc] ${done}/${total}`);
+    }
+  }
+
+  // pracuj.pl needs Firecrawl — 2 concurrent, 1 s gap between batches
+  for (let i = 0; i < pracujJobs.length; i += 2) {
+    await Promise.all(pracujJobs.slice(i, i + 2).map(processOne));
+    if (i + 2 < pracujJobs.length) await new Promise(r => setTimeout(r, 1000));
+  }
+
+  // Other portals — 3 concurrent, no forced delay
+  for (let i = 0; i < otherJobs.length; i += 3) {
+    await Promise.all(otherJobs.slice(i, i + 3).map(processOne));
+  }
+
+  // Write enriched descriptions back to disk
+  try {
+    const fresh = JSON.parse(readFileSync(DATA_PATH_DESC, 'utf-8'));
+    const byId = new Map(toEnrich.map(j => [j.id, j]));
+    for (const job of fresh.jobs) {
+      const enriched = byId.get(job.id);
+      if (enriched && enriched.description && enriched.description.length > job.description?.length) {
+        job.description = enriched.description;
+      }
+    }
+    atomicWriteJsonSync(DATA_PATH_DESC, fresh);
+    console.log(`[enrich-desc] Saved ${done} enriched descriptions`);
+  } catch (err) {
+    console.error('[enrich-desc] Save failed:', err.message);
+  }
+}
+
 // ── API: Fetch full job description on demand ─────────────────
 app.get('/api/job-description', async (req, res) => {
   const { url, fresh } = req.query;
@@ -637,183 +876,9 @@ app.get('/api/job-description', async (req, res) => {
       return res.json({ ...entry.data, cached: true });
     }
   }
-  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
-
-  async function fetchDescriptionData() {
-    // JustJoin.it: SSR page has rich HTML description
-    if (url.includes('justjoin.it/offers/')) {
-      const slug = url.split('/offers/')[1];
-      // JustJoin redirects /offers/ to /job-offer/
-      const pageRes = await fetch(`https://justjoin.it/job-offer/${slug}`, {
-        headers: { 'User-Agent': UA },
-        redirect: 'follow'
-      });
-      if (pageRes.ok) {
-        const html = await pageRes.text();
-        const $ = cheerio.load(html);
-
-        // Try to extract salary from __NEXT_DATA__ (JustJoin embeds offer data server-side)
-        let jjSalary = null;
-        try {
-          const ndEl = $('#__NEXT_DATA__');
-          if (ndEl.length) {
-            const nd = JSON.parse(ndEl.html());
-            const offer = nd.props?.pageProps?.offer || nd.props?.pageProps?.initialData?.offer;
-            if (offer?.employmentTypes?.length) {
-              const et = offer.employmentTypes[0];
-              const min = et.fromPln || et.from || null;
-              const max = et.toPln || et.to || null;
-              if (min || max) jjSalary = { min, max };
-            }
-          }
-        } catch { /* ignore */ }
-
-        // Find the smallest MuiBox-root div containing rich text (description section)
-        const candidates = $('div.MuiBox-root').filter((i, el) => {
-          const h = $(el).html() || '';
-          return h.includes('<p') && (h.includes('<strong>') || h.includes('<ul>')) && h.length > 200 && h.length < 30000;
-        }).toArray().sort((a, b) => ($(a).html() || '').length - ($(b).html() || '').length);
-        if (candidates.length) {
-          const resp = { description: $(candidates[0]).html(), source: 'ssr' };
-          if (jjSalary) resp.salary = jjSalary;
-          return resp;
-        }
-        // Description not found but we may still have salary
-        if (jjSalary) {
-          return { description: '', source: 'ssr', salary: jjSalary };
-        }
-      }
-    }
-
-    // Pracuj.pl: extract structured sections from __NEXT_DATA__
-    // Uses Firecrawl (Playwright-based) because Cloudflare blocks curl/Node.js fetch via TLS fingerprinting
-    if (url.includes('pracuj.pl/praca/')) {
-      let html = null;
-      try {
-        html = await fetchPage(url, { waitFor: 3000, timeout: 30000 });
-      } catch (err) {
-        console.error('[api] Pracuj.pl Firecrawl fetch failed:', err.message);
-      }
-      if (!html) {
-        console.warn(`[api] Pracuj.pl: empty response from Firecrawl for ${url}`);
-      } else {
-        const $ = cheerio.load(html);
-        const nextData = $('#__NEXT_DATA__');
-        if (!nextData.length) {
-          console.warn(`[api] Pracuj.pl: no __NEXT_DATA__ in response for ${url}`);
-        } else {
-          try {
-            const nd = JSON.parse(nextData.html());
-            const offer = nd.props?.pageProps?.dehydratedState?.queries?.[0]?.state?.data;
-            if (offer) {
-              // Extract salary from Pracuj __NEXT_DATA__
-              let pracujSalary = null;
-              const salaryText = offer.salaryDisplayText
-                || offer.offers?.find(o => o.salaryDisplayText)?.salaryDisplayText
-                || offer.offers?.find(o => o.salary)?.salary
-                || offer.salary
-                || '';
-              if (salaryText) {
-                const parsed = parseSalaryText(salaryText);
-                if (parsed.min || parsed.max) pracujSalary = parsed;
-              }
-
-              if (!offer.sections) {
-                console.warn(`[api] Pracuj.pl: no sections in __NEXT_DATA__ for ${url}`);
-                // No sections but maybe salary
-                if (pracujSalary) {
-                  return { description: '', source: 'next-data', salary: pracujSalary };
-                }
-              } else {
-                let desc = '';
-                for (const section of offer.sections) {
-                  if (section.title) desc += `<h3>${section.title}</h3>`;
-                  const model = section.model || {};
-                  if (model.paragraphs) {
-                    desc += model.paragraphs.filter(p => p.trim()).map(p => `<p>${p}</p>`).join('');
-                  }
-                  if (model.bullets) {
-                    desc += '<ul>' + model.bullets.map(b => `<li>${b}</li>`).join('') + '</ul>';
-                  }
-                  const allItems = [...(model.items || []), ...(model.customItems || [])];
-                  if (allItems.length) {
-                    desc += '<ul>' + allItems.map(it => `<li>${typeof it === 'string' ? it : it.name || ''}</li>`).join('') + '</ul>';
-                  }
-                  // subSections (e.g. requirements-expected, requirements-optional)
-                  for (const sub of (section.subSections || [])) {
-                    if (sub.title) desc += `<h4>${sub.title}</h4>`;
-                    const sm = sub.model || {};
-                    if (sm.bullets) desc += '<ul>' + sm.bullets.map(b => `<li>${b}</li>`).join('') + '</ul>';
-                    const subItems = [...(sm.items || []), ...(sm.customItems || [])];
-                    if (subItems.length) desc += '<ul>' + subItems.map(it => `<li>${typeof it === 'string' ? it : it.name || ''}</li>`).join('') + '</ul>';
-                  }
-                }
-                if (desc.length <= 100) {
-                  console.warn(`[api] Pracuj.pl: description too short (${desc.length} chars) for ${url}`);
-                } else {
-                  const resp = { description: desc, source: 'next-data' };
-                  if (pracujSalary) resp.salary = pracujSalary;
-                  return resp;
-                }
-              }
-            }
-          } catch { /* ignore parse errors */ }
-        }
-      }
-    }
-
-    // Generic fallback: fetch the page and try multiple extraction strategies
-    const htmlRes = await fetch(url, {
-      headers: { 'User-Agent': UA },
-      redirect: 'follow'
-    });
-    if (!htmlRes.ok) {
-      return { description: '', source: 'none' };
-    }
-    const html = await htmlRes.text();
-    const $ = cheerio.load(html);
-
-    // Strategy 1: JSON-LD JobPosting schema
-    let ldDescription = '';
-    let ldSalary = null;
-    $('script[type="application/ld+json"]').each((_, el) => {
-      try {
-        const ld = JSON.parse($(el).html());
-        const items = ld['@graph'] || (Array.isArray(ld) ? ld : [ld]);
-        for (const item of items) {
-          if (item['@type'] === 'JobPosting') {
-            if (item.description && !ldDescription) ldDescription = item.description;
-            if (item.baseSalary && !ldSalary) ldSalary = normalizeBaseSalary(item.baseSalary);
-            if (ldDescription && ldSalary) return false; // break .each()
-          }
-        }
-      } catch { /* ignore */ }
-    });
-    if (ldDescription) {
-      const resp = { description: ldDescription, source: 'ld+json' };
-      if (ldSalary) resp.salary = ldSalary;
-      return resp;
-    }
-
-    // Strategy 2: Common job description selectors
-    const selectors = [
-      '[data-testid="job-description"]',
-      '.job-description', '.offer-description', '.description-content',
-      '[class*="description"]', 'article'
-    ];
-    for (const sel of selectors) {
-      const el = $(sel).first();
-      if (el.length && el.html().length > 100) {
-        return { description: el.html(), source: 'selector' };
-      }
-    }
-
-    return { description: '', source: 'none' };
-  }
 
   try {
-    const data = await fetchDescriptionData();
-    // Cache successful fetches (skip empty/none results to avoid caching failures)
+    const data = await fetchDescriptionData(url);
     if (data.description || data.salary) {
       let cache = loadDescriptionCache();
       cache[url] = { data, cachedAt: Date.now() };
@@ -825,6 +890,18 @@ app.get('/api/job-description', async (req, res) => {
     console.error('[api] Job description fetch error:', err.message);
     res.status(500).json({ error: err.message });
   }
+});
+
+// ── API: Backfill descriptions for all short-description jobs ──
+app.post('/api/enrich-descriptions', (req, res) => {
+  const force = req.body?.force === true;
+  enrichJobDescriptions({ force }).catch(err =>
+    console.error('[enrich-desc] Background enrichment error:', err.message)
+  );
+  let data;
+  try { data = JSON.parse(readFileSync(DATA_PATH_DESC, 'utf-8')); } catch { data = { jobs: [] }; }
+  const queued = (data.jobs || []).filter(j => j.url?.startsWith('http') && (force || (j.description || '').length < 200)).length;
+  res.json({ status: 'started', queued });
 });
 
 // Context builders and AI helpers are in lib/ai-pipeline.js
@@ -2558,6 +2635,7 @@ async function scheduledScrape() {
     const searchKeywords = loadSearchKeywords();
     await runScrape(null, searchKeywords.length ? { searchKeywords } : {});
     stampExpireReasonsAndDetectReposts();
+    enrichJobDescriptions().catch(err => console.error('[enrich-desc] Scheduled enrichment error:', err.message));
     console.log('[scheduler] Auto-scrape completed');
   } catch (err) {
     console.error('[scheduler] Auto-scrape failed:', err.message);

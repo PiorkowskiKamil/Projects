@@ -34,19 +34,6 @@
   <!-- Main content area -->
   <div class="main-content">
 
-  <!-- Anthropic API key banner (shown when no key is configured server-side) -->
-  <div id="apiKeyBanner" class="api-key-banner" style="display:none" role="alert">
-    <span class="api-key-banner__msg">
-      <span class="material-symbols-outlined" aria-hidden="true">key</span>
-      Anthropic API key required for AI features. Stored in-memory until server restart.
-    </span>
-    <form id="apiKeyForm" class="api-key-banner__form" autocomplete="off">
-      <input type="password" id="apiKeyInput" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" required>
-      <button type="submit">Save</button>
-    </form>
-    <span id="apiKeyBannerStatus" class="api-key-banner__status" aria-live="polite"></span>
-  </div>
-
   <header>
     <div class="header-top">
       <div class="search-bar">
@@ -60,7 +47,6 @@
         <button class="btn-export" id="exportCsv" title="Export filtered jobs to CSV">Export CSV</button>
         <div class="view-toggle">
           <button class="view-btn active" data-view="table" title="Table view" aria-label="Table view">&#9776;</button>
-          <button class="view-btn" data-view="cards" title="Card view" aria-label="Card view">&#9638;</button>
           <button class="view-btn" data-view="kanban" title="Kanban view" aria-label="Kanban view">&#9635;</button>
         </div>
         <div class="preset-wrapper">
@@ -463,9 +449,7 @@
         <div class="apply-header-right">
           <button class="btn-primary" id="processQueueBtn" title="Submit all approved applications">Process Approved</button>
           <button class="btn-secondary" id="applySettingsBtn" title="Configure auto-apply settings">Settings</button>
-          <button class="btn-secondary" id="dryRunBtn" title="Validate pipeline without submitting">Dry Run</button>
           <button class="btn-secondary" id="approveAllBtn" title="Approve all ready items">Approve All</button>
-          <button class="btn-secondary" id="linkCvsBtn" title="Link existing CV PDFs to queue items">Link CVs</button>
         </div>
       </div>
 

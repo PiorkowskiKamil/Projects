@@ -4,6 +4,14 @@ All notable changes to AI Job Hunter are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Background description enrichment** (`server.js`) — after each scrape (manual and scheduled), jobs with descriptions < 200 chars are enriched in the background: pracuj.pl via Firecrawl (2 concurrent, 1s gap), others via SSR fetch (3 concurrent). Results written back to `data/jobs.json`. Manual backfill available via `POST /api/enrich-descriptions` (accepts `{ force: true }` to ignore cache).
+
+### Removed
+- **API key textbox banner** (`index.html`, `js/init.js`) — removed UI element and `initApiKeyBanner()` function
+- **Card view button** (`index.html`) — removed from view switcher; table and kanban remain
+- **Dry Run and Link CVs buttons** (`index.html`) — removed from auto-apply queue header
+
 ### Fixed
 - **Pracuj popup detection on `Kontynuuj aplikowanie`** (`appliers/pracuj.js`) — registers a `targetcreated` listener before the click (mirroring `appliers/linkedin.js`); when the button opens the employer ATS in a new tab, delegates to external-filler via `_externalTakeover` instead of reporting success on pracuj's `dziekujemy.pracuj.pl` side. Root cause of today's Asseco Jr Cobol+Java+Spring run being reported as `submitted` with zero visual evidence.
 - **External-takeover ordering + navigation** (`appliers/pracuj.js::submitApplication`) — `_externalTakeover` branch now runs BEFORE the dziekujemy hostname check, so pracuj's thank-you page can't short-circuit the external form delegation. For popup takeovers, `page.goto(url)` navigates the reused page to the external URL before `fillAndMaybeSubmit`. Caught live on the Google pracuj listing, which opened a Google careers popup that was previously ignored.
