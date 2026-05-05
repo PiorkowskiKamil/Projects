@@ -29,9 +29,12 @@ const BULLET_POOL_PATH = resolve(VAULT_ROOT, 'kamil-bullet-pool.json');
 const PDFINFO_BIN = '/opt/homebrew/bin/pdfinfo';
 const PDFTOTEXT_BIN = '/opt/homebrew/bin/pdftotext';
 
-// ── Import FORBIDDEN_PHRASES from validator ───────────────────────────────────
-// agents/validator.js exports FORBIDDEN_PHRASES (added named export)
-import { FORBIDDEN_PHRASES } from '../agents/validator.js';
+// ── Forbidden phrases for CV pre-flight ───────────────────────────────────────
+const FORBIDDEN_PHRASES = [
+  'production-grade', 'production-quality', 'production-ready',
+  'architected', 'founding engineer', 'end-to-end ownership',
+  'agentic', 'cloud-deployed', 'cloud-hosted'
+];
 
 // ── Tier check helpers ────────────────────────────────────────────────────────
 

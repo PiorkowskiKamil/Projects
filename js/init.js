@@ -15,9 +15,25 @@ document.addEventListener('DOMContentLoaded', () => {
   // Filter panel toggle
   const filterToggle = document.getElementById('filterToggle');
   const filterPanel = document.getElementById('filterPanel');
+  document.querySelector('.main-content')?.insertBefore(filterPanel, document.querySelector('main'));
+  const updateFilterRailOffset = () => {
+    const header = document.querySelector('header');
+    if (header) {
+      document.documentElement.style.setProperty('--filter-rail-top', `${Math.round(header.getBoundingClientRect().height)}px`);
+    }
+  };
+  const setFiltersOpen = (open) => {
+    updateFilterRailOffset();
+    filterPanel.classList.toggle('open', open);
+    filterToggle.classList.toggle('active', open);
+    filterToggle.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('filters-open', open);
+  };
+  updateFilterRailOffset();
+  window.addEventListener('resize', debounce(updateFilterRailOffset, 150));
+  filterToggle.setAttribute('aria-expanded', 'false');
   filterToggle.addEventListener('click', () => {
-    filterPanel.classList.toggle('open');
-    filterToggle.classList.toggle('active');
+    setFiltersOpen(!filterPanel.classList.contains('open'));
   });
 
   // Clear all filters button
@@ -30,13 +46,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const debouncedSalaryRender = debounce(() => { visibleCount = 50; updateFilterCountBadge(); render(); }, 300);
   document.getElementById('filterSalaryMin')?.addEventListener('input', debouncedSalaryRender);
   document.getElementById('filterSalaryMax')?.addEventListener('input', debouncedSalaryRender);
-
-  // Filter keyword tags
-  renderFilterKeywords();
-  document.getElementById('addFilterKeyword')?.addEventListener('click', addFilterKeyword);
-  document.getElementById('filterKeywordInput')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addFilterKeyword(); }
-  });
 
   // Source toggle buttons (resets pagination)
   document.querySelectorAll('.source-toggle').forEach(btn => {
@@ -54,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
       item.classList.add('active');
       document.getElementById(item.dataset.tab + 'Tab').classList.add('active');
+      if (item.dataset.tab !== 'jobs') setFiltersOpen(false);
     });
   });
 
@@ -83,7 +93,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('settingMinScore').value = applySettings.minScore;
     document.getElementById('settingDailyCap').value = applySettings.dailyCap;
     document.getElementById('settingAutoQueue').checked = applySettings.autoQueue;
-    updateCredentialIndicators();
+    loadSessionStatus();
     document.getElementById('applySettingsModal').style.display = 'flex';
   });
   document.getElementById('applySettingsClose')?.addEventListener('click', () => {
@@ -155,9 +165,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // CSV export
   document.getElementById('exportCsv')?.addEventListener('click', exportCsv);
-
-  // Theme toggle
-  document.getElementById('themeToggle')?.addEventListener('click', toggleTheme);
 
   // Saved search presets
   loadPresets();
@@ -240,8 +247,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
       // Modal: job detail
       case 'gen-interview-prep': generateInterviewPrep(id); break;
-      case 'boost-company': boostCompany(target.dataset.company); closeModal(); break;
-      case 'block-company': blockCompany(target.dataset.company); closeModal(); break;
       case 'copy-cl-inline':
         navigator.clipboard.writeText(
           target.closest('.modal-cl-section').querySelector('.modal-cl-text').textContent
@@ -277,22 +282,27 @@ document.addEventListener('DOMContentLoaded', () => {
       case 'sync-upload-cv': syncUploadCV(target.dataset.portal); break;
       case 'select-conflict': selectConflict(Number(target.dataset.idx), target.dataset.choice); break;
 
-      // Filters
-      case 'remove-filter-keyword': removeFilterKeyword(target.dataset.keyword); break;
-
       // Profile
       case 'add-entry': addEntry(target.dataset.section); break;
       case 'remove-entry': removeEntry(target.dataset.section, Number(target.dataset.index)); break;
 
       // Credentials & sessions
       case 'save-credential': saveCredential(target.dataset.portal); break;
-      case 'verify-credential': verifyCredential(target.dataset.portal); break;
       case 'start-portal-login': startPortalLogin(target.dataset.portal); break;
       case 'capture-portal-session': capturePortalSession(target.dataset.portal); break;
 
       // Modal close
       case 'close-cv-modal': closeCVModal(); break;
     }
+  });
+
+  // Profile sub-tabs
+  delegate(document, 'click', '.profile-subtab', (e, target) => {
+    const subtab = target.dataset.subtab;
+    document.querySelectorAll('.profile-subtab').forEach(t => t.classList.toggle('active', t === target));
+    document.querySelectorAll('.profile-subtab-panel').forEach(p => {
+      p.style.display = p.dataset.panel === subtab ? '' : 'none';
+    });
   });
 
   // Change actions (select, date inputs)
@@ -352,10 +362,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.status === 'completed') {
           scrapeStatus.textContent = `+${data.newJobs} new (${data.totalJobs} total)`;
           await loadData();
-        } else if (data.status === 'already_running') {
+        } else if (data.status === 'already_running' || data.code === 'SCRAPE_IN_PROGRESS') {
           scrapeStatus.textContent = 'Already running...';
+        } else if (data.status === 'rate_limited' || data.code === 'RATE_LIMITED') {
+          scrapeStatus.textContent = 'Rate limited — wait 15 min';
         } else {
-          scrapeStatus.textContent = 'Failed';
+          scrapeStatus.textContent = data.error ? `Failed: ${data.error}` : 'Failed';
         }
       } catch (err) {
         scrapeStatus.textContent = 'Server offline';

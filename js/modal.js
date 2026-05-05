@@ -5,12 +5,13 @@ async function openModal(id) {
   if (!job) return;
   const SALARY_FLOOR = 500;
   let salaryStr;
-  if (job.salaryMin && job.salaryMax && job.salaryMin >= SALARY_FLOOR && job.salaryMax >= SALARY_FLOOR) {
+  const salaryInfo = typeof getComparableSalary === 'function' ? getComparableSalary(job) : null;
+  if (salaryInfo?.kind === 'listed') {
     salaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo`;
-  } else if (job.salaryEstMin && job.salaryEstMax && job.salaryEstMin >= SALARY_FLOOR) {
-    salaryStr = `~${job.salaryEstMin.toLocaleString()}–${job.salaryEstMax.toLocaleString()} PLN/mo (est. avg, not listed)`;
+  } else if (salaryInfo?.kind === 'estimated') {
+    salaryStr = `~${job.salaryEstMin.toLocaleString()}–${job.salaryEstMax.toLocaleString()} PLN/mo (enriched estimate, not listed)`;
   } else {
-    salaryStr = 'Not listed';
+    salaryStr = 'Needs enrichment';
   }
 
   const needsFetch = !job.description || job.description.length < 500;
@@ -94,11 +95,6 @@ async function openModal(id) {
       <span class="send-cv-note">Generates a tailored CV and cover letter, then submits automatically.</span>
     </div>
 
-    <div class="modal-company-actions">
-      <button class="btn-secondary" data-action="boost-company" data-company="${esc(job.company)}" title="Boost all jobs from this company">${isCompanyBoosted(job.company) ? 'Boosted &#9733;' : 'Boost company'}</button>
-      <button class="btn-secondary btn-danger" data-action="block-company" data-company="${esc(job.company)}" title="Hide all jobs from this company">Block company</button>
-    </div>
-
     <a class="modal-link" href="${esc(job.url || '')}" target="_blank" rel="noopener">Open on ${esc(job.source || '')} &rarr;</a>
   `;
 
@@ -127,11 +123,11 @@ async function openModal(id) {
         if (salaryEl) {
           let updatedSalaryStr;
           if (job.salaryMin && job.salaryMax && job.salaryMin >= 500 && job.salaryMax >= 500) {
-            updatedSalaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo`;
+            updatedSalaryStr = `${job.salaryMin.toLocaleString()}–${job.salaryMax.toLocaleString()} PLN/mo (enriched from detail page)`;
           } else if (job.salaryMin && job.salaryMin >= 500) {
-            updatedSalaryStr = `${job.salaryMin.toLocaleString()}+ PLN/mo`;
+            updatedSalaryStr = `${job.salaryMin.toLocaleString()}+ PLN/mo (enriched from detail page)`;
           } else if (job.salaryMax && job.salaryMax >= 500) {
-            updatedSalaryStr = `up to ${job.salaryMax.toLocaleString()} PLN/mo`;
+            updatedSalaryStr = `up to ${job.salaryMax.toLocaleString()} PLN/mo (enriched from detail page)`;
           }
           if (updatedSalaryStr) salaryEl.textContent = updatedSalaryStr;
         }

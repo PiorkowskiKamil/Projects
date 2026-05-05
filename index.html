@@ -5,11 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Job Hunter - Warsaw</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'><stop offset='0%25' stop-color='%2330d158'/><stop offset='100%25' stop-color='%230a84ff'/></linearGradient></defs><rect width='100' height='100' rx='20' fill='%231c1c1e'/><path d='M28 65V40c0-2 1-3 3-3h38c2 0 3 1 3 3v25c0 2-1 3-3 3H31c-2 0-3-1-3-3z' fill='none' stroke='url(%23g)' stroke-width='4'/><path d='M38 37v-5c0-6 5-10 12-10s12 4 12 10v5' fill='none' stroke='url(%23g)' stroke-width='4' stroke-linecap='round'/><circle cx='50' cy='53' r='5' fill='url(%23g)'/></svg>">
-  <script>const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t;</script>
+  <script>if(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.dataset.theme="light";</script>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -27,7 +26,6 @@
     </nav>
     <div class="sidebar-footer">
       <div class="sidebar-stats" id="headerStats"></div>
-      <button class="theme-toggle" id="themeToggle" title="Toggle light/dark theme" aria-label="Toggle light/dark theme">&#9788;</button>
     </div>
   </aside>
 
@@ -154,32 +152,33 @@
       </div>
 
       <div class="filter-group">
-        <div class="filter-group-title">Search Keywords</div>
-        <div class="filter-keywords">
-          <div class="keyword-tags" id="filterKeywordTags"></div>
-          <div class="keyword-input-row">
-            <input type="text" id="filterKeywordInput" class="keyword-input" placeholder="Add keyword..." />
-            <button class="btn-sm" id="addFilterKeyword">+</button>
-          </div>
-          <p class="hint" style="margin-top:4px">Keywords are sent to all scrapers on next scrape</p>
-        </div>
-      </div>
-
-      <div class="filter-group">
         <div class="filter-group-title">Salary Range (PLN/mo)</div>
+        <div class="filter-options salary-detail-options">
+          <label>
+            <input type="checkbox" id="showSalaryDetail" data-filter-preference checked>
+            <span>Show salary detail <small class="enrichment-pill">Needs enrichment</small></span>
+          </label>
+        </div>
         <div class="salary-range-inputs">
           <input type="number" id="filterSalaryMin" class="salary-range-input" placeholder="Min" min="0" step="1000">
           <span class="salary-range-sep">–</span>
           <input type="number" id="filterSalaryMax" class="salary-range-input" placeholder="Max" min="0" step="1000">
         </div>
-        <p class="hint" style="margin-top:4px;font-size:11px">Only filters jobs with listed salary</p>
+        <p class="hint" style="margin-top:4px;font-size:11px">Uses listed salary first, then enriched estimates when available</p>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-group-title">Display</div>
+        <div class="filter-options">
+          <label><input type="checkbox" id="showStatusControls" data-filter-preference><span>Status controls</span></label>
+          <label><input type="checkbox" id="showRowActions" data-filter-preference><span>Row action buttons</span></label>
+        </div>
       </div>
 
       <div class="filter-group">
         <div class="filter-group-title">Profile Filters</div>
         <div class="filter-options">
           <label><input type="checkbox" id="useProfileFilters"><span>Apply salary floor &amp; work type from profile</span></label>
-          <label><input type="checkbox" id="showBlocked"><span>Show blocked companies</span></label>
           <label><input type="checkbox" id="hideOutsourcing"><span>Hide outsourcing / staffing firms</span></label>
         </div>
       </div>
@@ -280,102 +279,96 @@
         </div>
 
         <div class="profile-form">
-          <div class="form-group">
-            <label for="profileName">Name</label>
-            <input type="text" id="profileName" placeholder="Your name">
-          </div>
 
-          <div class="form-group">
-            <label>Profile Photo <span class="hint">(used in generated CVs)</span></label>
-            <div class="photo-upload-row">
-              <div class="photo-preview" id="photoPreview">No photo</div>
-              <div class="photo-buttons">
-                <label class="btn-secondary btn-sm photo-upload-label">
-                  Upload Photo
-                  <input type="file" id="profilePhotoUpload" accept="image/*" style="display:none">
-                </label>
-                <button class="btn-sm" id="removePhoto" style="display:none">Remove</button>
+          <!-- ── Compact top: photo + name + role ── -->
+          <div class="profile-top-grid">
+            <div class="profile-photo-cell">
+              <label class="profile-field-label">Photo <span class="hint">(CVs)</span></label>
+              <div class="photo-upload-row">
+                <div class="photo-preview" id="photoPreview">No photo</div>
+                <div class="photo-buttons">
+                  <label class="btn-secondary btn-sm photo-upload-label">
+                    Upload
+                    <input type="file" id="profilePhotoUpload" accept="image/*" style="display:none">
+                  </label>
+                  <button class="btn-sm" id="removePhoto" style="display:none">Remove</button>
+                </div>
+              </div>
+            </div>
+            <div class="profile-top-fields">
+              <div class="form-group">
+                <label for="profileName">Name</label>
+                <input type="text" id="profileName" placeholder="Your name">
+              </div>
+              <div class="form-group">
+                <label for="profileTitle">Current / Target Role</label>
+                <input type="text" id="profileTitle" placeholder="e.g. ML Engineer, Data Scientist">
               </div>
             </div>
           </div>
 
-          <div class="form-group">
-            <label for="profileTitle">Current / Target Role</label>
-            <input type="text" id="profileTitle" placeholder="e.g. ML Engineer, Data Scientist, Prompt Engineer">
-          </div>
-
-          <div class="form-section">
-            <h3 class="form-section-title">Skills</h3>
-            <div id="skillEntries"></div>
-            <button class="btn-secondary btn-add" data-action="add-entry" data-section="skills">+ Add Skill</button>
-          </div>
-
-          <div class="form-group">
-            <label for="profileSearchKeywords">Search Keywords <span class="hint">(comma separated — scrapers will search for these terms across all job portals)</span></label>
-            <textarea id="profileSearchKeywords" rows="2" placeholder="e.g. AI engineer, machine learning, data scientist, automation specialist, NLP"></textarea>
-          </div>
-
-          <div class="form-group">
-            <label for="profileDiscordWebhook">Discord Webhook <span class="hint">(optional — get alerts for high-match jobs in your Discord channel)</span></label>
-            <input type="url" id="profileDiscordWebhook" placeholder="https://discord.com/api/webhooks/...">
-          </div>
-
-          <div class="form-group">
-            <label for="profileExperience">Experience Level</label>
-            <select id="profileExperience">
-              <option value="intern">Intern</option>
-              <option value="junior">Junior</option>
-              <option value="mid" selected>Mid</option>
-              <option value="senior">Senior</option>
-            </select>
+          <!-- ── Core fields ── -->
+          <div class="profile-core-grid">
+            <div class="form-group">
+              <label for="profileExperience">Experience Level</label>
+              <select id="profileExperience">
+                <option value="intern">Intern</option>
+                <option value="junior">Junior</option>
+                <option value="mid" selected>Mid</option>
+                <option value="senior">Senior</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="profilePreferredType">Work Type</label>
+              <select id="profilePreferredType">
+                <option value="any">Any</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="onsite">Onsite</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="profileMinSalary">Min Salary (PLN/mo)</label>
+              <input type="number" id="profileMinSalary" placeholder="e.g. 15000">
+            </div>
           </div>
 
           <div class="form-group">
-            <label for="profilePreferredType">Preferred Work Type</label>
-            <select id="profilePreferredType">
-              <option value="any">Any</option>
-              <option value="remote">Remote</option>
-              <option value="hybrid">Hybrid</option>
-              <option value="onsite">Onsite</option>
-            </select>
+            <label for="profileSummary">About / Summary</label>
+            <textarea id="profileSummary" rows="4" placeholder="Brief summary of your background and what you're looking for..."></textarea>
           </div>
 
           <div class="form-group">
-            <label for="profileMinSalary">Minimum Salary (PLN/mo)</label>
-            <input type="number" id="profileMinSalary" placeholder="e.g. 15000">
+            <label for="profileSearchKeywords">Search Keywords <span class="hint">(comma separated)</span></label>
+            <textarea id="profileSearchKeywords" rows="2" placeholder="e.g. AI engineer, machine learning, data scientist"></textarea>
           </div>
 
-          <div class="form-group">
-            <label for="profileSummary">About / Experience Summary</label>
-            <textarea id="profileSummary" rows="5" placeholder="Brief summary of your background, projects, and what you're looking for..."></textarea>
+          <!-- ── Sub-tabs for heavy sections ── -->
+          <div class="profile-subtabs">
+            <button class="profile-subtab active" data-subtab="work">Work History</button>
+            <button class="profile-subtab" data-subtab="education">Education</button>
+            <button class="profile-subtab" data-subtab="projects">Projects</button>
+            <button class="profile-subtab" data-subtab="certs">Certifications</button>
+            <button class="profile-subtab" data-subtab="languages">Languages</button>
           </div>
 
-          <div class="form-section">
-            <h3 class="form-section-title">Work History</h3>
+          <div class="profile-subtab-panel" data-panel="work">
             <div id="workHistoryEntries"></div>
             <button class="btn-secondary btn-add" data-action="add-entry" data-section="workHistory">+ Add Position</button>
           </div>
-
-          <div class="form-section">
-            <h3 class="form-section-title">Education</h3>
+          <div class="profile-subtab-panel" data-panel="education" style="display:none">
             <div id="educationEntries"></div>
             <button class="btn-secondary btn-add" data-action="add-entry" data-section="education">+ Add Education</button>
           </div>
-
-          <div class="form-section">
-            <h3 class="form-section-title">Key Projects</h3>
+          <div class="profile-subtab-panel" data-panel="projects" style="display:none">
             <div id="projectEntries"></div>
             <button class="btn-secondary btn-add" data-action="add-entry" data-section="projects">+ Add Project</button>
           </div>
-
-          <div class="form-section">
-            <h3 class="form-section-title">Certifications</h3>
+          <div class="profile-subtab-panel" data-panel="certs" style="display:none">
             <div id="certEntries"></div>
             <button class="btn-secondary btn-add" data-action="add-entry" data-section="certifications">+ Add Certification</button>
           </div>
-
-          <div class="form-section">
-            <h3 class="form-section-title">Languages</h3>
+          <div class="profile-subtab-panel" data-panel="languages" style="display:none">
             <div id="languageEntries"></div>
             <button class="btn-secondary btn-add" data-action="add-entry" data-section="languages">+ Add Language</button>
           </div>
@@ -392,6 +385,14 @@
           <span class="save-status" id="saveStatus"></span>
         </div>
       </div>
+
+      <!-- ── Skills — full page width ── -->
+      <div class="profile-skills-fullwidth">
+        <h3 class="form-section-title">Skills</h3>
+        <div id="skillEntries" class="skill-entries-grid"></div>
+        <button class="btn-secondary btn-add" data-action="add-entry" data-section="skills">+ Add Skill</button>
+      </div>
+
     </section>
 
     <!-- Trends tab -->
@@ -449,7 +450,6 @@
         <div class="apply-header-right">
           <button class="btn-primary" id="processQueueBtn" title="Submit all approved applications">Process Approved</button>
           <button class="btn-secondary" id="applySettingsBtn" title="Configure auto-apply settings">Settings</button>
-          <button class="btn-secondary" id="approveAllBtn" title="Approve all ready items">Approve All</button>
         </div>
       </div>
 
@@ -529,11 +529,9 @@
           <div id="credentialForms">
             <div class="credential-row" data-portal="linkedin">
               <span class="cred-portal-name">LinkedIn</span>
-              <span class="cred-verify-icon" id="credVerify-linkedin" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="linkedin">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-linkedin" data-action="verify-credential" data-portal="linkedin">Test</button>
               <div class="session-row" data-portal="linkedin">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="linkedin">Login</button>
@@ -542,11 +540,9 @@
             </div>
             <div class="credential-row" data-portal="pracuj.pl">
               <span class="cred-portal-name">Pracuj.pl</span>
-              <span class="cred-verify-icon" id="credVerify-pracuj.pl" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="pracuj.pl">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-pracuj.pl" data-action="verify-credential" data-portal="pracuj.pl">Test</button>
               <div class="session-row" data-portal="pracuj.pl">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="pracuj.pl">Login</button>
@@ -555,11 +551,9 @@
             </div>
             <div class="credential-row" data-portal="justjoin.it">
               <span class="cred-portal-name">JustJoin.it</span>
-              <span class="cred-verify-icon" id="credVerify-justjoin.it" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="justjoin.it">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-justjoin.it" data-action="verify-credential" data-portal="justjoin.it">Test</button>
               <div class="session-row" data-portal="justjoin.it">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="justjoin.it">Login</button>
@@ -568,11 +562,9 @@
             </div>
             <div class="credential-row" data-portal="rocketjobs">
               <span class="cred-portal-name">RocketJobs</span>
-              <span class="cred-verify-icon" id="credVerify-rocketjobs" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="rocketjobs">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-rocketjobs" data-action="verify-credential" data-portal="rocketjobs">Test</button>
               <div class="session-row" data-portal="rocketjobs">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="rocketjobs">Login</button>
@@ -581,11 +573,9 @@
             </div>
             <div class="credential-row" data-portal="nofluffjobs">
               <span class="cred-portal-name">NoFluffJobs</span>
-              <span class="cred-verify-icon" id="credVerify-nofluffjobs" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="nofluffjobs">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-nofluffjobs" data-action="verify-credential" data-portal="nofluffjobs">Test</button>
               <div class="session-row" data-portal="nofluffjobs">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="nofluffjobs">Login</button>
@@ -594,11 +584,9 @@
             </div>
             <div class="credential-row" data-portal="indeed">
               <span class="cred-portal-name">Indeed</span>
-              <span class="cred-verify-icon" id="credVerify-indeed" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="indeed">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-indeed" data-action="verify-credential" data-portal="indeed">Test</button>
               <div class="session-row" data-portal="indeed">
                 <span class="session-status session-none">No session</span>
                 <button class="btn-sm btn-login-portal" data-action="start-portal-login" data-portal="indeed">Login</button>
@@ -607,11 +595,9 @@
             </div>
             <div class="credential-row" data-portal="bulldogjob">
               <span class="cred-portal-name">BulldogJob</span>
-              <span class="cred-verify-icon" id="credVerify-bulldogjob" title=""></span>
               <input class="cred-email" type="email" placeholder="Email" autocomplete="off">
               <input class="cred-password" type="password" placeholder="Password" autocomplete="new-password">
               <button class="btn-sm btn-save-cred" data-action="save-credential" data-portal="bulldogjob">Save</button>
-              <button class="btn-sm btn-verify-cred" id="verifyBtn-bulldogjob" data-action="verify-credential" data-portal="bulldogjob">Test</button>
               <div class="session-row" data-portal="bulldogjob">
                 <span class="session-status session-none" style="font-style:italic">No login needed</span>
               </div>

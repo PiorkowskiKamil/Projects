@@ -4,13 +4,11 @@
  *
  * Mirrors:
  *   PATCH /api/jobs/:jobId  (server.js ~341)
- *   GET /api/jobs/expiry-alerts  (server.js ~365)
  *
  * Any change to those handlers must be reflected here.
  */
 
 const PATCH_ALLOWED = new Set(['status', 'expireReason', 'notes']);
-const EXPIRY_TRACKED = new Set(['interested', 'applied', 'interview']);
 
 /**
  * Apply a PATCH update to a job in a jobs array.
@@ -32,25 +30,4 @@ export function patchJob(jobs, jobId, body) {
   }
   Object.assign(jobs[idx], updates);
   return { status: 200, body: { updated: true, job: jobs[idx] } };
-}
-
-/**
- * Build the expiry alerts list from a jobs array.
- * Mirrors GET /api/jobs/expiry-alerts in server.js.
- *
- * @param {Array} jobs
- * @returns {Array} alerts
- */
-export function getExpiryAlerts(jobs) {
-  return jobs
-    .filter(j => EXPIRY_TRACKED.has(j.status) && j.expireReason)
-    .map(j => ({
-      id: j.id,
-      title: j.title,
-      company: j.company,
-      status: j.status,
-      expireReason: j.expireReason,
-      expiredAt: j.expiredAt,
-      url: j.url,
-    }));
 }

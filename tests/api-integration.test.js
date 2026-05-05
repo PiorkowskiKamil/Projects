@@ -157,17 +157,6 @@ describe('GET/PUT /api/profile round-trip', () => {
   });
 });
 
-// ── GET /api/jobs/expiry-alerts ──────────────────────────────────────────────
-
-describe('GET /api/jobs/expiry-alerts', () => {
-  test('returns alerts array', async () => {
-    const res = await fetch(`${baseUrl}/api/jobs/expiry-alerts`);
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(Array.isArray(data.alerts)).toBe(true);
-  });
-});
-
 // ── GET /api/status ──────────────────────────────────────────────────────────
 
 describe('GET /api/status', () => {

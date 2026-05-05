@@ -211,9 +211,6 @@ function computeMatchScore(job) {
 
   score += descBonus;
 
-  const boosted = isCompanyBoosted(job.company);
-  if (boosted) score += 10;
-
   // Experience-gap penalty: job level vs profile level
   const EXP_ORDER = ['intern', 'junior', 'mid', 'senior', 'lead'];
   const jobRank = EXP_ORDER.indexOf((job.experience || '').toLowerCase());

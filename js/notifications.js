@@ -57,13 +57,6 @@ function startAlertPolling() {
               tag: 'job-alert'
             });
           }
-          if (profile.discordWebhook) {
-            fetch('/api/discord-alert', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ jobs: highMatch.slice(0, 10) })
-            }).catch(() => {});
-          }
         }
       }
     } catch { /* server offline */ }

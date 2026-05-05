@@ -5,6 +5,16 @@ function getCheckedValues(containerId) {
   return [...container.querySelectorAll('input[type="checkbox"]:checked')].map(cb => cb.value);
 }
 
+function getComparableSalary(job) {
+  const hasListed = job.salaryMin && job.salaryMax && job.salaryMin >= 500 && job.salaryMax >= 500;
+  if (hasListed) return { min: job.salaryMin, max: job.salaryMax, kind: 'listed' };
+
+  const hasEstimate = job.salaryEstMin && job.salaryEstMax && job.salaryEstMin >= 500 && job.salaryEstMax >= 500;
+  if (hasEstimate) return { min: job.salaryEstMin, max: job.salaryEstMax, kind: 'estimated' };
+
+  return null;
+}
+
 function getFiltered() {
   const search = document.getElementById('searchInput').value.toLowerCase();
   const types = getCheckedValues('filterType');
@@ -23,7 +33,6 @@ function getFiltered() {
   const profileType = profile.preferredType || 'any';
   const applyProfileFilters = document.getElementById('useProfileFilters')?.checked;
 
-  const showBlocked = document.getElementById('showBlocked')?.checked;
   const hideOutsourcing = document.getElementById('hideOutsourcing')?.checked;
 
   const salaryMinInput = parseInt(document.getElementById('filterSalaryMin')?.value) || 0;
@@ -31,9 +40,6 @@ function getFiltered() {
 
   let filtered = jobs.filter(job => {
     if (job.isDuplicate) return false;
-    if (!showBlocked && (profile.blockedCompanies || []).some(
-      bc => bc.toLowerCase() === (job.company || '').toLowerCase()
-    )) return false;
     if (hideOutsourcing && job.isOutsourcing) return false;
     if (types.length && !types.includes(job.type)) return false;
     if (exps.length && !exps.includes(job.experience)) return false;
@@ -45,7 +51,8 @@ function getFiltered() {
     }
     if (sources.length && !sources.includes(job.source)) return false;
     if (companySizes.length && !companySizes.includes(job.companySize || 'unknown')) return false;
-    if (applyProfileFilters && profileMinSalary > 0 && job.salaryMax && job.salaryMax < profileMinSalary) return false;
+    const comparableSalary = getComparableSalary(job);
+    if (applyProfileFilters && profileMinSalary > 0 && comparableSalary?.max && comparableSalary.max < profileMinSalary) return false;
     if (applyProfileFilters && profileType !== 'any' && job.type !== profileType) return false;
     if (minRating || hideUnrated) {
       if (job.goworkRating) {
@@ -54,10 +61,10 @@ function getFiltered() {
         if (hideUnrated) return false;
       }
     }
-    // Salary range filter — only applied to jobs with listed salary
+    // Salary range filter — uses listed salary first, then enriched estimates when available.
     if (salaryMinInput > 0 || salaryMaxInput > 0) {
-      const jobMin = job.salaryMin || 0;
-      const jobMax = job.salaryMax || 0;
+      const jobMin = comparableSalary?.min || 0;
+      const jobMax = comparableSalary?.max || 0;
       if (jobMin || jobMax) {
         if (salaryMinInput > 0 && jobMax > 0 && jobMax < salaryMinInput) return false;
         if (salaryMaxInput > 0 && jobMin > 0 && jobMin > salaryMaxInput) return false;
@@ -78,8 +85,10 @@ function getFiltered() {
   filtered.sort((a, b) => {
     if (field === 'score') return ((a.matchScore || 0) - (b.matchScore || 0)) * mult;
     if (field === 'salary') {
-      const aMid = a.salaryMin && a.salaryMax ? (a.salaryMin + a.salaryMax) / 2 : (a.salaryEstMin && a.salaryEstMax ? (a.salaryEstMin + a.salaryEstMax) / 2 : 0);
-      const bMid = b.salaryMin && b.salaryMax ? (b.salaryMin + b.salaryMax) / 2 : (b.salaryEstMin && b.salaryEstMax ? (b.salaryEstMin + b.salaryEstMax) / 2 : 0);
+      const aSalary = getComparableSalary(a);
+      const bSalary = getComparableSalary(b);
+      const aMid = aSalary ? (aSalary.min + aSalary.max) / 2 : 0;
+      const bMid = bSalary ? (bSalary.min + bSalary.max) / 2 : 0;
       return (aMid - bMid) * mult;
     }
     if (field === 'date') return (new Date(a.postedDate) - new Date(b.postedDate)) * mult;
@@ -110,7 +119,7 @@ function updateFilterCounts() {
 }
 
 function clearAllFilters() {
-  document.querySelectorAll('#filterPanel input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+  document.querySelectorAll('#filterPanel input[type="checkbox"]:not([data-filter-preference])').forEach(cb => { cb.checked = false; });
   const defaultRating = document.querySelector('input[name="minRating"][value=""]');
   if (defaultRating) defaultRating.checked = true;
   const defaultSort = document.querySelector('input[name="sortBy"][value="score-desc"]');
@@ -157,7 +166,7 @@ function getActiveFilterLabels() {
 
 function getActiveFilterCount() {
   let count = 0;
-  count += document.querySelectorAll('#filterPanel input[type="checkbox"]:checked').length;
+  count += document.querySelectorAll('#filterPanel input[type="checkbox"]:checked:not([data-filter-preference])').length;
   const rating = document.querySelector('input[name="minRating"]:checked');
   if (rating && rating.value !== '') count++;
   const sort = document.querySelector('input[name="sortBy"]:checked');
@@ -194,8 +203,10 @@ function captureFilterState() {
     hideUnrated: document.getElementById('hideUnrated')?.checked || false,
     sort: document.querySelector('input[name="sortBy"]:checked')?.value || 'score-desc',
     useProfileFilters: document.getElementById('useProfileFilters')?.checked || false,
-    showBlocked: document.getElementById('showBlocked')?.checked || false,
     hideOutsourcing: document.getElementById('hideOutsourcing')?.checked || false,
+    showSalaryDetail: document.getElementById('showSalaryDetail')?.checked !== false,
+    showStatusControls: document.getElementById('showStatusControls')?.checked === true,
+    showRowActions: document.getElementById('showRowActions')?.checked === true,
     salaryMin: document.getElementById('filterSalaryMin')?.value || '',
     salaryMax: document.getElementById('filterSalaryMax')?.value || ''
   };
@@ -226,10 +237,14 @@ function applyFilterStateNoRender(preset) {
   if (hideUnrated) hideUnrated.checked = preset.hideUnrated || false;
   const useProfile = document.getElementById('useProfileFilters');
   if (useProfile) useProfile.checked = preset.useProfileFilters || false;
-  const showBlocked = document.getElementById('showBlocked');
-  if (showBlocked) showBlocked.checked = preset.showBlocked || false;
   const hideOutsourcing = document.getElementById('hideOutsourcing');
   if (hideOutsourcing) hideOutsourcing.checked = preset.hideOutsourcing || false;
+  const showSalaryDetail = document.getElementById('showSalaryDetail');
+  if (showSalaryDetail) showSalaryDetail.checked = preset.showSalaryDetail !== false;
+  const showStatusControls = document.getElementById('showStatusControls');
+  if (showStatusControls) showStatusControls.checked = preset.showStatusControls === true;
+  const showRowActions = document.getElementById('showRowActions');
+  if (showRowActions) showRowActions.checked = preset.showRowActions === true;
 
   const salMin = document.getElementById('filterSalaryMin');
   if (salMin) salMin.value = preset.salaryMin || '';
@@ -293,48 +308,3 @@ function loadPresets() {
     presets.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('');
 }
 
-function renderFilterKeywords() {
-  const container = document.getElementById('filterKeywordTags');
-  if (!container) return;
-  const keywords = profile.searchKeywords || [];
-  if (keywords.length === 0) {
-    container.innerHTML = '<span class="hint" style="font-size:0.75rem">No keywords — jobs are found using default AI/ML terms</span>';
-    return;
-  }
-  container.innerHTML = keywords.map(kw =>
-    `<span class="keyword-tag">${esc(kw)}<button class="keyword-tag-remove" data-action="remove-filter-keyword" data-keyword="${esc(kw)}">&times;</button></span>`
-  ).join('');
-}
-
-function addFilterKeyword() {
-  const input = document.getElementById('filterKeywordInput');
-  const kw = (input?.value || '').trim();
-  if (!kw) return;
-  if (!profile.searchKeywords) profile.searchKeywords = [];
-  if (profile.searchKeywords.includes(kw)) { input.value = ''; return; }
-  profile.searchKeywords.push(kw);
-  input.value = '';
-  saveState();
-  renderFilterKeywords();
-  const profileInput = document.getElementById('profileSearchKeywords');
-  if (profileInput) profileInput.value = profile.searchKeywords.join(', ');
-  fetch('/api/search-keywords', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(profile.searchKeywords)
-  }).catch(() => {});
-}
-
-function removeFilterKeyword(kw) {
-  if (!profile.searchKeywords) return;
-  profile.searchKeywords = profile.searchKeywords.filter(k => k !== kw);
-  saveState();
-  renderFilterKeywords();
-  const profileInput = document.getElementById('profileSearchKeywords');
-  if (profileInput) profileInput.value = profile.searchKeywords.join(', ');
-  fetch('/api/search-keywords', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(profile.searchKeywords)
-  }).catch(() => {});
-}

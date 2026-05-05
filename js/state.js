@@ -43,8 +43,6 @@ const DEFAULT_PROFILE = {
     { language: 'Polish', level: 'native' },
     { language: 'English', level: 'C2' }
   ],
-  blockedCompanies: [],
-  boostedCompanies: [],
   savedSearches: []
 };
 

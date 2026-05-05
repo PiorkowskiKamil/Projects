@@ -1,55 +1,10 @@
 // ── Profile form & data management ───────────────────────────
 
-function isCompanyBoosted(company) {
-  return (profile.boostedCompanies || []).some(
-    c => c.toLowerCase() === (company || '').toLowerCase()
-  );
-}
-
-function isCompanyBlocked(company) {
-  return (profile.blockedCompanies || []).some(
-    c => c.toLowerCase() === (company || '').toLowerCase()
-  );
-}
-
-function blockCompany(company) {
-  if (!company) return;
-  if (!profile.blockedCompanies) profile.blockedCompanies = [];
-  const n = company.trim();
-  if (!profile.blockedCompanies.some(c => c.toLowerCase() === n.toLowerCase())) {
-    profile.blockedCompanies.push(n);
-    saveState();
-    render();
-  }
-}
-
-function unblockCompany(company) {
-  if (!profile.blockedCompanies) return;
-  profile.blockedCompanies = profile.blockedCompanies.filter(
-    c => c.toLowerCase() !== company.toLowerCase()
-  );
-  saveState();
-  render();
-}
-
-function boostCompany(company) {
-  if (!company) return;
-  if (!profile.boostedCompanies) profile.boostedCompanies = [];
-  const n = company.trim();
-  if (!profile.boostedCompanies.some(c => c.toLowerCase() === n.toLowerCase())) {
-    profile.boostedCompanies.push(n);
-    saveState();
-    scoreAllJobs();
-    render();
-  }
-}
-
 function loadProfileForm() {
   document.getElementById('profileName').value = profile.name || '';
   document.getElementById('profileTitle').value = profile.title || '';
   renderSkillEntries();
   document.getElementById('profileSearchKeywords').value = (profile.searchKeywords || []).join(', ');
-  document.getElementById('profileDiscordWebhook').value = profile.discordWebhook || '';
   document.getElementById('profileExperience').value = profile.experience || 'mid';
   document.getElementById('profilePreferredType').value = profile.preferredType || 'any';
   document.getElementById('profileMinSalary').value = profile.minSalary || '';
@@ -91,7 +46,6 @@ function saveProfile() {
     skills: collectEntries('skillEntries', ['name', 'level']),
     searchKeywords: document.getElementById('profileSearchKeywords').value
       .split(',').map(s => s.trim()).filter(Boolean),
-    discordWebhook: document.getElementById('profileDiscordWebhook').value.trim(),
     experience: document.getElementById('profileExperience').value,
     preferredType: document.getElementById('profilePreferredType').value,
     minSalary: parseInt(document.getElementById('profileMinSalary').value) || 0,
@@ -111,13 +65,6 @@ function saveProfile() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(profile.searchKeywords)
-    }).catch(() => {});
-  }
-  if (profile.discordWebhook) {
-    fetch('/api/webhook-config', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ discordWebhook: profile.discordWebhook })
     }).catch(() => {});
   }
   // Sync profile to server for server-side scoring

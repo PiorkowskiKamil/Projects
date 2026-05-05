@@ -104,14 +104,3 @@ function exportCsv() {
   URL.revokeObjectURL(a.href);
 }
 
-function toggleTheme() {
-  const current = document.documentElement.dataset.theme;
-  const next = current === 'light' ? '' : 'light';
-  if (next) {
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('theme', next);
-  } else {
-    delete document.documentElement.dataset.theme;
-    localStorage.removeItem('theme');
-  }
-}

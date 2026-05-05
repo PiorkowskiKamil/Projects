@@ -454,57 +454,55 @@ export async function runScrape(sourceFilter, config = {}) {
   // Clean up internal flag
   for (const job of allNewJobs) delete job._needsClassification;
 
-  // ── Skill enrichment via detail-page fetch (opt-in) ────────
+  // ── Skill enrichment via detail-page fetch (always on) ─────
   const THIN_SKILL_SOURCES = new Set(['indeed', 'linkedin', 'bulldogjob', 'justjoin.it', 'rocketjobs']);
-  if (process.env.ENRICH_SKILLS === 'true') {
-    const thinJobs = allNewJobs.filter(j => THIN_SKILL_SOURCES.has(j.source) && (!j.skills || j.skills.length < 3));
-    if (thinJobs.length > 0) {
-      console.log(`[enrich] Enriching ${thinJobs.length} thin-skill jobs via Firecrawl...`);
-      const FIRECRAWL_URL = process.env.FIRECRAWL_URL || 'http://localhost:3002';
-      const FIRECRAWL_KEY = process.env.FIRECRAWL_KEY || 'fc-test';
-      let enriched = 0;
+  const thinJobs = allNewJobs.filter(j => THIN_SKILL_SOURCES.has(j.source) && (!j.skills || j.skills.length < 3));
+  if (thinJobs.length > 0) {
+    console.log(`[enrich] Enriching ${thinJobs.length} thin-skill jobs via Firecrawl...`);
+    const FIRECRAWL_URL = process.env.FIRECRAWL_URL || 'http://localhost:3002';
+    const FIRECRAWL_KEY = process.env.FIRECRAWL_KEY || 'fc-test';
+    let enriched = 0;
 
-      for (const job of thinJobs) {
-        try {
-          const res = await fetch(`${FIRECRAWL_URL}/v1/scrape`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${FIRECRAWL_KEY}`
-            },
-            body: JSON.stringify({ url: job.url, formats: ['markdown'] }),
-            signal: AbortSignal.timeout(30000)
-          });
+    for (const job of thinJobs) {
+      try {
+        const res = await fetch(`${FIRECRAWL_URL}/v1/scrape`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${FIRECRAWL_KEY}`
+          },
+          body: JSON.stringify({ url: job.url, formats: ['markdown'] }),
+          signal: AbortSignal.timeout(30000)
+        });
 
-          if (!res.ok) continue;
-          const data = await res.json();
-          if (!data.success) continue;
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (!data.success) continue;
 
-          const markdown = data.data?.markdown || '';
-          if (markdown.length < 50) continue;
+        const markdown = data.data?.markdown || '';
+        if (markdown.length < 50) continue;
 
-          const newSkills = extractSkills(markdown);
-          if (newSkills.length > 0) {
-            const existingNames = new Set((job.skills || []).map(s => (s.name || s).toLowerCase()));
-            const additions = newSkills.filter(s => !existingNames.has(s.name.toLowerCase()));
-            if (additions.length > 0) {
-              job.skills = [...(job.skills || []), ...additions];
-              enriched++;
-            }
+        const newSkills = extractSkills(markdown);
+        if (newSkills.length > 0) {
+          const existingNames = new Set((job.skills || []).map(s => (s.name || s).toLowerCase()));
+          const additions = newSkills.filter(s => !existingNames.has(s.name.toLowerCase()));
+          if (additions.length > 0) {
+            job.skills = [...(job.skills || []), ...additions];
+            enriched++;
           }
-
-          // Update description if it was just the title
-          if (job.description === job.title && markdown.length > 100) {
-            job.description = markdown.slice(0, 500);
-          }
-
-          await new Promise(r => setTimeout(r, 1500));
-        } catch (err) {
-          console.warn(`[enrich] Failed for ${job.url}: ${err.message}`);
         }
+
+        // Update description if it was just the title
+        if (job.description === job.title && markdown.length > 100) {
+          job.description = markdown.slice(0, 500);
+        }
+
+        await new Promise(r => setTimeout(r, 1500));
+      } catch (err) {
+        console.warn(`[enrich] Failed for ${job.url}: ${err.message}`);
       }
-      console.log(`[enrich] Enriched ${enriched}/${thinJobs.length} jobs with additional skills`);
     }
+    console.log(`[enrich] Enriched ${enriched}/${thinJobs.length} jobs with additional skills`);
   }
 
   // ── Expiry tracking ────────────────────────────────────────
@@ -578,8 +576,10 @@ export async function runScrape(sourceFilter, config = {}) {
     const allCompanies = mergedJobs.map(j => j.company).filter(Boolean);
     const uniqueCompanies = [...new Set(allCompanies)]
       .filter(c => !SKIP_COMPANIES.has(c.toLowerCase()));
-    console.log(`[gowork] Processing ${uniqueCompanies.length} companies (batch: 150)...`);
-    const ratings = await fetchRatings(uniqueCompanies, 150);
+    const configuredBatch = Number(process.env.GOWORK_BATCH_LIMIT ?? 150);
+    const goworkBatchLimit = Number.isFinite(configuredBatch) && configuredBatch >= 0 ? configuredBatch : 150;
+    console.log(`[gowork] Processing ${uniqueCompanies.length} companies (batch: ${goworkBatchLimit})...`);
+    const ratings = goworkBatchLimit === 0 ? {} : await fetchRatings(uniqueCompanies, goworkBatchLimit);
     // Apply ratings to ALL jobs
     for (const job of mergedJobs) {
       const normCompany = normalizeCompany(job.company);

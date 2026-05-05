@@ -1,4 +1,4 @@
-import { patchJob, getExpiryAlerts } from './api-logic.js';
+import { patchJob } from './api-logic.js';
 
 // ── PATCH /api/jobs/:jobId ────────────────────────────────────────────────────
 
@@ -88,72 +88,3 @@ describe('patchJob — field allowlist', () => {
   });
 });
 
-// ── GET /api/jobs/expiry-alerts ───────────────────────────────────────────────
-
-describe('getExpiryAlerts — filtering', () => {
-  const baseJobs = [
-    { id: '1', title: 'ML Engineer', company: 'Google', status: 'interested', expireReason: 'portal_delisted', expiredAt: '2026-04-01T00:00:00Z', url: 'https://a.com' },
-    { id: '2', title: 'Data Scientist', company: 'Allegro', status: 'applied', expireReason: 'age_60_days', expiredAt: '2026-03-20T00:00:00Z', url: 'https://b.com' },
-    { id: '3', title: 'NLP Engineer', company: 'Samsung', status: 'interview', expireReason: 'not_seen_24_runs', expiredAt: '2026-04-02T00:00:00Z', url: 'https://c.com' },
-    { id: '4', title: 'Frontend Dev', company: 'Spotify', status: 'new', expireReason: 'age_60_days', url: 'https://d.com' },
-    { id: '5', title: 'Backend Dev', company: 'Netflix', status: 'expired', expireReason: 'portal_delisted', url: 'https://e.com' },
-    { id: '6', title: 'DevOps', company: 'AWS', status: 'interested', url: 'https://f.com' }, // no expireReason
-  ];
-
-  test('returns only tracked-status jobs that have expireReason', () => {
-    const alerts = getExpiryAlerts(baseJobs);
-    const ids = alerts.map(a => a.id);
-    expect(ids).toContain('1'); // interested + expireReason
-    expect(ids).toContain('2'); // applied + expireReason
-    expect(ids).toContain('3'); // interview + expireReason
-    expect(ids).not.toContain('4'); // new — not tracked
-    expect(ids).not.toContain('5'); // expired — not tracked
-    expect(ids).not.toContain('6'); // no expireReason
-  });
-
-  test('returned alert shape contains required fields', () => {
-    const alerts = getExpiryAlerts(baseJobs);
-    const alert = alerts.find(a => a.id === '1');
-    expect(alert).toMatchObject({
-      id: '1',
-      title: 'ML Engineer',
-      company: 'Google',
-      status: 'interested',
-      expireReason: 'portal_delisted',
-      expiredAt: '2026-04-01T00:00:00Z',
-      url: 'https://a.com',
-    });
-  });
-
-  test('returns empty array when no tracked jobs have expired', () => {
-    const jobs = [
-      { id: '1', status: 'new', expireReason: 'age_60_days' },
-      { id: '2', status: 'interested' }, // no expireReason
-    ];
-    expect(getExpiryAlerts(jobs)).toEqual([]);
-  });
-
-  test('returns empty array for empty jobs list', () => {
-    expect(getExpiryAlerts([])).toEqual([]);
-  });
-
-  test('"applied" status is included in tracked set', () => {
-    const jobs = [{ id: 'x', title: 'T', company: 'C', status: 'applied', expireReason: 'portal_delisted', url: 'u' }];
-    expect(getExpiryAlerts(jobs)).toHaveLength(1);
-  });
-
-  test('"interview" status is included in tracked set', () => {
-    const jobs = [{ id: 'x', title: 'T', company: 'C', status: 'interview', expireReason: 'portal_delisted', url: 'u' }];
-    expect(getExpiryAlerts(jobs)).toHaveLength(1);
-  });
-
-  test('"hidden" status is NOT included in tracked set', () => {
-    const jobs = [{ id: 'x', status: 'hidden', expireReason: 'portal_delisted' }];
-    expect(getExpiryAlerts(jobs)).toHaveLength(0);
-  });
-
-  test('"rejected" status is NOT included in tracked set', () => {
-    const jobs = [{ id: 'x', status: 'rejected', expireReason: 'portal_delisted' }];
-    expect(getExpiryAlerts(jobs)).toHaveLength(0);
-  });
-});

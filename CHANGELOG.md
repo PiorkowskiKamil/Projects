@@ -4,6 +4,9 @@ All notable changes to AI Job Hunter are documented here.
 
 ## [Unreleased]
 
+### Docs
+- **Feature audit (2026-05-05)** (`docs/2026-05-05-feature-audit.md`) — full keep/remove/redesign inventory across all tabs, views, modals, scrapers, AI pipelines, auto-apply, and standalone HTMLs. Locks scope before next rebuild cycle. Two cross-cutting constraints: zero Anthropic API spend, no feature-flag-gated "better paths". 3 redesigns queued (vault, sync, appliers). 3 architectural questions parked.
+
 ### Added
 - **Background description enrichment** (`server.js`) — after each scrape (manual and scheduled), jobs with descriptions < 200 chars are enriched in the background: pracuj.pl via Firecrawl (2 concurrent, 1s gap), others via SSR fetch (3 concurrent). Results written back to `data/jobs.json`. Manual backfill available via `POST /api/enrich-descriptions` (accepts `{ force: true }` to ignore cache).
 
@@ -11,6 +14,17 @@ All notable changes to AI Job Hunter are documented here.
 - **API key textbox banner** (`index.html`, `js/init.js`) — removed UI element and `initApiKeyBanner()` function
 - **Card view button** (`index.html`) — removed from view switcher; table and kanban remain
 - **Dry Run and Link CVs buttons** (`index.html`) — removed from auto-apply queue header
+- **Cleanup pass — 2026-05-05 audit** (low-coupling deletes before the 3 redesigns):
+  - Scratch HTMLs (`redesign-lab.html`, `design-preview.html`, `logo-preview.html`) deleted
+  - 30-min auto-scrape interval (`server.js`) — removed; manual scrape only. `/api/status` no longer returns `nextRun`/`intervalMinutes`
+  - `ENRICH_SKILLS` env flag (`scrape.js`, `README.md`, `.env.example`) — enrichment is now default-on for thin sources
+  - `agents/` directory + multi-agent CV pipeline (5 files) and dependent tests (`tests/cv-team-*`, `tests/cv-tool-comparison.js`, `scripts/cv-batch-test.js`); `cv-template/preflight.mjs` inlines `FORBIDDEN_PHRASES`. `package.json` drops `test:quality` scripts and the electron `agents/**/*` build entry
+  - Theme toggle button + `toggleTheme()` (`index.html`, `js/actions.js`, `js/init.js`, `styles.css`); replaced with `prefers-color-scheme` inline detection
+  - Discord webhook + stale-job alert surface — `lib/webhooks.js` + tests deleted; `/api/webhook-config`, `/api/discord-alert`, `/api/jobs/expiry-alerts` endpoints removed; `profileDiscordWebhook` form group + `discordWebhook` profile field; staleness *infrastructure* (`expireReason`, auto-expire) retained
+  - Keyword filter UI (`index.html` filter group, `js/filters.js` render/add/remove fns, `js/init.js` listeners, `styles.css` `.keyword-tag*` block) — `profile.searchKeywords` editable from the Profile tab still drives scrape queries
+  - Boost/block list (`js/profile.js` helpers, `js/state.js` `boostedCompanies`/`blockedCompanies` defaults, `js/scoring.js` boost score, `js/rendering.js` `row-boosted`/`boost-badge`, `js/modal.js` action buttons, `index.html` "Show blocked" checkbox, `styles.css` `.boost-badge`/`.modal-company-actions`)
+  - Approve All button (`index.html`) — orphan UI, no JS handler
+  - Per-portal credential Test buttons (7 buttons in `index.html`, `verifyCredential()`/`updateCredentialIndicators()` in `js/autoapply.js`, `verify-credential` action in `js/init.js`); server endpoints `/api/credentials/:portal/verify` + `/api/credentials/verify-status` + `PORTAL_HOME_URLS` + `verifyResults` deleted; `/api/credentials/status` no longer returns `verified` field. Credential storage and session-status backend retained
 
 ### Fixed
 - **Pracuj popup detection on `Kontynuuj aplikowanie`** (`appliers/pracuj.js`) — registers a `targetcreated` listener before the click (mirroring `appliers/linkedin.js`); when the button opens the employer ATS in a new tab, delegates to external-filler via `_externalTakeover` instead of reporting success on pracuj's `dziekujemy.pracuj.pl` side. Root cause of today's Asseco Jr Cobol+Java+Spring run being reported as `submitted` with zero visual evidence.

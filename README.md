@@ -66,12 +66,16 @@ Copy `.env.example` → `.env` and fill in what you need. Quick reference:
 | `FIRECRAWL_URL` | Optional | Defaults to `http://localhost:3002`. |
 | `FIRECRAWL_KEY` | Optional | Defaults to `fc-test` (local). |
 | `APP_BASE_URL` | Optional | Base URL auto-apply uses to reach the local API. Defaults to `http://localhost:3000`. |
-| `ENRICH_SKILLS` | Optional feature flag | `true` makes scrape cycles fetch full job-detail pages via Firecrawl to re-extract skills for thin listings. Adds per-scrape latency + Firecrawl load. |
 
 ## Running
 
 ```bash
 node server.js             # serve dashboard on localhost:3000, auto-scrape every 30 min
+npm run launch             # start the server if needed and open localhost:3000
+npm run desktop            # run the Electron desktop app
+npm run desktop:pack       # build an unpacked desktop app in dist-desktop/
+npm run desktop:dist       # build a macOS .app/.dmg with the suitcase icon
+npm run doctor             # check Node, env vars, data files, port 3000, and Firecrawl
 npm run dev                # same with --watch auto-restart
 npm run scrape             # one-shot scrape cycle
 npm run backup             # snapshot data files to backups/<timestamp>/ (keeps 14 newest)

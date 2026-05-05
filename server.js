@@ -31,10 +31,6 @@ import {
   generateCLPdf,
   generateCoverLetter, generateInterviewPrep
 } from './lib/ai-pipeline.js';
-import {
-  loadWebhookConfig, saveWebhookConfig, sendDiscordWebhook,
-  processWebhookQueue, enqueueWebhook
-} from './lib/webhooks.js';
 import { generateCv, generateMasterCv } from './lib/cv-pipeline.js';
 import { openForRegistration, getSession, closeSession, listSessions } from './lib/registration-manager.js';
 import { fillAndMaybeSubmit } from './appliers/external-filler.js';
@@ -58,7 +54,7 @@ const MODELS = {
 };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 
 // ── Background task tracking ──────────────────────────────────
 const backgroundTasks = new Map();
@@ -87,12 +83,9 @@ function trackBackgroundTask(type, description, asyncFn) {
   }
   return taskId;
 }
-const SCRAPE_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const KEYWORDS_PATH = join(__dirname, 'data', 'search-keywords.json');
 const DESCRIPTION_CACHE_PATH = join(__dirname, 'data', 'description-cache.json');
 const ANSWER_CACHE_PATH = join(__dirname, 'data', 'answer-cache.json');
-
-// Webhook functions are in lib/webhooks.js
 
 // ── Description cache ─────────────────────────────────────────
 const DESCRIPTION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -216,6 +209,7 @@ const scrapeLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   handler: (req, res) => res.status(429).json({
+    status: 'rate_limited',
     error: 'Too many scrape requests. Maximum 2 per 15 minutes.',
     code: 'RATE_LIMITED'
   })
@@ -379,32 +373,6 @@ app.patch('/api/jobs/:jobId', generalLimiter, (req, res) => {
   }
 });
 
-// ── API: Expiry alerts for saved/interested jobs ───────────────
-app.get('/api/jobs/expiry-alerts', (req, res) => {
-  const dataPath = join(__dirname, 'data', 'jobs.json');
-  if (!existsSync(dataPath)) return res.json({ alerts: [] });
-
-  try {
-    const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
-    const jobs = data.jobs || [];
-    const USER_TRACKED = new Set(['interested', 'applied', 'interview']);
-    const alerts = jobs
-      .filter(j => USER_TRACKED.has(j.status) && j.expireReason)
-      .map(j => ({
-        id: j.id,
-        title: j.title,
-        company: j.company,
-        status: j.status,
-        expireReason: j.expireReason,
-        expiredAt: j.expiredAt,
-        url: j.url
-      }));
-    res.json({ alerts });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to read job data', code: 'INTERNAL_ERROR' });
-  }
-});
-
 // ── API: Archived jobs ───────────────────────────────────────────
 app.get('/api/jobs/archived', (req, res) => {
   const { month } = req.query;
@@ -452,7 +420,7 @@ let scrapeInProgress = false;
 
 app.post('/api/scrape', scrapeLimiter, async (req, res) => {
   if (scrapeInProgress) {
-    return res.status(409).json({ error: 'Scrape already in progress', code: 'SCRAPE_IN_PROGRESS' });
+    return res.status(409).json({ status: 'already_running', error: 'Scrape already in progress', code: 'SCRAPE_IN_PROGRESS' });
   }
 
   scrapeInProgress = true;
@@ -501,47 +469,6 @@ app.put('/api/search-keywords', generalLimiter, (req, res) => {
   res.json({ saved: keywords.length });
 });
 
-// ── API: Webhook config ───────────────────────────────────────
-app.get('/api/webhook-config', (req, res) => res.json(loadWebhookConfig()));
-app.put('/api/webhook-config', generalLimiter, (req, res) => {
-  const config = { discordWebhook: (req.body?.discordWebhook || '').slice(0, 300) };
-  saveWebhookConfig(config);
-  res.json({ saved: true });
-});
-
-// Discord alert proxy — sends job matches to Discord webhook (with retry queue)
-app.post('/api/discord-alert', generalLimiter, async (req, res) => {
-  const { jobs: alertJobs } = req.body;
-  const config = loadWebhookConfig();
-  if (!config.discordWebhook) return res.status(400).json({ error: 'No Discord webhook configured', code: 'VALIDATION_ERROR' });
-  if (!alertJobs?.length) return res.json({ sent: 0 });
-
-  const embeds = alertJobs.slice(0, 10).map(j => ({
-    title: j.title,
-    description: `**${j.company}** — ${j.matchScore}% match`,
-    url: j.url,
-    color: j.matchScore >= 90 ? 0x2ecc71 : j.matchScore >= 80 ? 0x3498db : 0x95a5a6,
-    fields: [
-      ...(j.salaryMin ? [{ name: 'Salary', value: `${(j.salaryMin/1000).toFixed(0)}k-${(j.salaryMax/1000).toFixed(0)}k PLN`, inline: true }] : []),
-      { name: 'Type', value: j.type, inline: true },
-      { name: 'Source', value: j.source, inline: true }
-    ],
-    timestamp: new Date().toISOString()
-  }));
-
-  const payload = { username: 'AI Job Hunter', embeds };
-
-  try {
-    await sendDiscordWebhook(config.discordWebhook, payload);
-    res.json({ sent: embeds.length });
-  } catch (err) {
-    // Fire-and-forget failed — enqueue for retry
-    enqueueWebhook(config.discordWebhook, payload);
-    console.warn(`[webhook] Initial send failed, enqueued for retry: ${err.message}`);
-    res.json({ sent: 0, queued: true, error: err.message });
-  }
-});
-
 // ── API: Scrape status ─────────────────────────────────────────
 app.get('/api/status', (req, res) => {
   const dataPath = join(__dirname, 'data', 'jobs.json');
@@ -573,11 +500,7 @@ app.get('/api/status', (req, res) => {
     scrapeInProgress,
     jobCount,
     lastRun,
-    lastRunNewJobs,
-    nextRun: lastRun
-      ? new Date(new Date(lastRun).getTime() + SCRAPE_INTERVAL_MS).toISOString()
-      : 'pending',
-    intervalMinutes: SCRAPE_INTERVAL_MS / 60000
+    lastRunNewJobs
   });
 });
 
@@ -629,6 +552,31 @@ function normalizeBaseSalary(baseSalary) {
 const DESCRIPTION_FETCH_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
 async function fetchDescriptionData(url) {
+  // NoFluffJobs: call their public API directly
+  if (url.includes('nofluffjobs.com/')) {
+    const slugMatch = url.match(/nofluffjobs\.com\/(?:pl\/)?job\/([^/?#]+)/);
+    if (slugMatch) {
+      try {
+        const apiRes = await fetch(`https://nofluffjobs.com/api/posting/${slugMatch[1]}`, {
+          headers: { 'User-Agent': DESCRIPTION_FETCH_UA, 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(10000)
+        });
+        if (apiRes.ok) {
+          const detail = await apiRes.json();
+          const parts = [];
+          if (detail.requirements?.description) {
+            const stripped = detail.requirements.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            if (stripped) parts.push(stripped);
+          }
+          const tasks = detail.specs?.details?.custom || detail.specs?.dailyTasks;
+          if (Array.isArray(tasks) && tasks.length > 0) parts.push(tasks.join('. '));
+          const desc = parts.join(' ');
+          if (desc.length > 100) return { description: desc, source: 'nofluffjobs-api' };
+        }
+      } catch { /* fall through */ }
+    }
+  }
+
   // JustJoin.it: SSR page has rich HTML description
   if (url.includes('justjoin.it/offers/')) {
     const slug = url.split('/offers/')[1];
@@ -1247,11 +1195,11 @@ app.post('/api/extract-profile', aiLimiter, async (req, res) => {
 
 app.get('/api/credentials/status', (req, res) => {
   if (!MASTER_PASSWORD) {
-    return res.json({ enabled: false, portals: [], verified: {} });
+    return res.json({ enabled: false, portals: [] });
   }
   const cache = getCredentialCache();
   const portals = cache ? Object.keys(cache) : [];
-  res.json({ enabled: true, portals, verified: verifyResults });
+  res.json({ enabled: true, portals });
 });
 
 app.put('/api/credentials', generalLimiter, (req, res) => {
@@ -1385,62 +1333,6 @@ app.post('/api/session/capture', generalLimiter, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: `Cookie capture failed: ${err.message}` });
   }
-});
-
-// ── Verify portal session (headless check) ───────────────────
-const PORTAL_HOME_URLS = {
-  linkedin: 'https://www.linkedin.com/feed/',
-  'pracuj.pl': 'https://www.pracuj.pl/',
-  'justjoin.it': 'https://justjoin.it/',
-  rocketjobs: 'https://rocketjobs.pl/',
-  nofluffjobs: 'https://nofluffjobs.com/',
-  indeed: 'https://www.indeed.com/',
-  bulldogjob: 'https://bulldogjob.pl/'
-};
-
-const verifyResults = {}; // { portal: { ok, checkedAt, error } }
-
-app.post('/api/credentials/:portal/verify', generalLimiter, async (req, res) => {
-  const { portal } = req.params;
-  if (!PORTAL_HOME_URLS[portal]) {
-    return res.status(400).json({ error: 'Unknown portal', code: 'BAD_REQUEST' });
-  }
-  const homeUrl = PORTAL_HOME_URLS[portal];
-  let browser, page;
-  try {
-    // Use a temporary headless browser with cookie injection — don't use the shared
-    // getBrowserForPortal() which opens visible windows and holds userDataDir locks.
-    const profileDir = join(BROWSER_PROFILES_DIR, portal.replace(/[^a-z0-9.-]/gi, '_'));
-    mkdirSync(profileDir, { recursive: true });
-    const creds = getCredentialCache()?.[portal];
-    const validCookies = creds?.cookies?.length && new Date(creds.cookiesExpiry || 0) > new Date()
-      ? creds.cookies : undefined;
-    const launched = await launchWithProfile(profileDir, { cookies: validCookies });
-    browser = launched.browser;
-    page = launched.page;
-
-    await page.goto(homeUrl, { waitUntil: 'networkidle2', timeout: 20000 });
-    await new Promise(r => setTimeout(r, 2000));
-
-    const url = page.url().toLowerCase();
-    const ok = !url.includes('login') && !url.includes('signin') &&
-               !url.includes('authwall') && !url.includes('checkpoint') &&
-               !url.includes('account/login') && !url.includes('uas/') &&
-               !url.includes('secure.indeed');
-    verifyResults[portal] = { ok, checkedAt: new Date().toISOString(), error: ok ? null : 'Not logged in' };
-    console.log(`[verify] ${portal}: ${ok ? 'OK' : 'NOT LOGGED IN'} | landedAt=${url}`);
-    res.json({ portal, ok, checkedAt: verifyResults[portal].checkedAt });
-  } catch (err) {
-    verifyResults[portal] = { ok: false, checkedAt: new Date().toISOString(), error: err.message };
-    console.error(`[verify] ${portal} error:`, err.message);
-    res.json({ portal, ok: false, error: err.message, checkedAt: verifyResults[portal].checkedAt });
-  } finally {
-    if (browser) try { await browser.close(); } catch {}
-  }
-});
-
-app.get('/api/credentials/verify-status', (req, res) => {
-  res.json(verifyResults);
 });
 
 app.get('/api/session/status', (req, res) => {
@@ -2612,13 +2504,6 @@ function stampExpireReasonsAndDetectReposts() {
       console.error('[staleness] Failed to write stamped jobs:', err.message);
     }
   }
-
-  // Alert: count saved/interested jobs that just got expireReason stamped
-  const USER_TRACKED = new Set(['interested', 'applied', 'interview']);
-  const alertCount = jobs.filter(j => USER_TRACKED.has(j.status) && j.expireReason).length;
-  if (alertCount > 0) {
-    console.log(`[staleness] ${alertCount} saved/interested job(s) have expired — check /api/jobs/expiry-alerts`);
-  }
 }
 
 // ── Auto-refresh scheduler ─────────────────────────────────────
@@ -2674,8 +2559,6 @@ app.listen(PORT, '127.0.0.1', () => {
    API:        http://localhost:${PORT}/api/jobs
    Scrape now: POST http://localhost:${PORT}/api/scrape
    Status:     http://localhost:${PORT}/api/status
-
-   Auto-scrape: every ${SCRAPE_INTERVAL_MS / 60000} minutes
   ====================================
   `);
 
@@ -2694,22 +2577,11 @@ app.listen(PORT, '127.0.0.1', () => {
     console.warn('[server] .tmp cleanup failed:', err.message);
   }
 
-  // Run first scrape on startup (if no data exists)
+  // Run first scrape on startup (if no data exists) — one-shot seed, not recurring
   const dataPath = join(__dirname, 'data', 'jobs.json');
   if (!existsSync(dataPath)) {
     console.log('[server] No job data found — running initial scrape...');
     scheduledScrape();
-  } else {
-    console.log('[server] Existing job data found. Next auto-scrape in 30 min.');
   }
-
-  // Schedule recurring scrapes
-  setInterval(scheduledScrape, SCRAPE_INTERVAL_MS);
-
-  // Process any queued webhooks on startup, then every 60s
-  processWebhookQueue().catch(err => console.error('[webhook-queue] Startup flush failed:', err.message));
-  setInterval(() => {
-    processWebhookQueue().catch(err => console.error('[webhook-queue] Scheduled flush failed:', err.message));
-  }, 60 * 1000);
 });
 }

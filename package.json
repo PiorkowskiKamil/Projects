@@ -3,14 +3,20 @@
   "version": "1.0.0",
   "description": "AI Job Hunter - Warsaw job aggregator with real scraping",
   "type": "module",
+  "main": "desktop/main.cjs",
   "scripts": {
     "start": "node server.js",
+    "launch": "node scripts/launch.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "desktop": "electron .",
+    "desktop:dev": "AI_JOB_HUNTER_DESKTOP_DEVTOOLS=1 electron .",
+    "desktop:pack": "electron-builder --dir",
+    "desktop:dist": "electron-builder --mac",
+    "icons": "node scripts/generate-desktop-icons.mjs",
     "dev": "node --watch server.js",
     "scrape": "node scrape.js",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
-    "backup": "node scripts/backup.mjs",
-    "test:quality": "node scripts/cv-batch-test.js",
-    "test:quality:update-baseline": "node scripts/cv-batch-test.js --update-baseline"
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
@@ -26,6 +32,42 @@
   },
   "devDependencies": {
     "@jest/globals": "^29.7.0",
+    "electron": "^41.5.0",
+    "electron-builder": "^26.8.1",
     "jest": "^29.7.0"
+  },
+  "build": {
+    "appId": "com.ai-job-hunter.desktop",
+    "productName": "AI Job Hunter",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "icon": "desktop/assets/suitcase-icon.icns",
+      "target": [
+        "dir",
+        "dmg"
+      ]
+    },
+    "files": [
+      "appliers/**/*",
+      "cv-template/**/*",
+      "data/**/*",
+      "!data/credentials.enc",
+      "desktop/**/*",
+      "editors/**/*",
+      "index.html",
+      "js/**/*",
+      "lib/**/*",
+      "polyfills.js",
+      "scrapers/**/*",
+      "server.js",
+      "styles.css",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "asar": false
   }
 }

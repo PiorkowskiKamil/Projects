@@ -287,42 +287,13 @@ async function saveCredential(portal) {
       row.querySelector('.cred-password').value = '';
       const statusRes = await fetch('/api/credentials/status');
       credentialStatus = await statusRes.json();
-      updateCredentialIndicators();
+      loadSessionStatus();
     } else {
       showToast(data.error || 'Failed to save', 'error');
     }
   } catch {
     showToast('Failed to save credentials', 'error');
   }
-}
-
-async function verifyCredential(portal) {
-  const btn = document.getElementById(`verifyBtn-${portal}`);
-  if (!btn) return;
-  const origText = btn.textContent;
-  btn.textContent = '...';
-  btn.disabled = true;
-  try {
-    const res = await fetch(`/api/credentials/${portal}/verify`, { method: 'POST' });
-    const data = await res.json();
-    if (data.ok) {
-      btn.textContent = 'OK';
-      btn.style.color = '#4CAF50';
-      showToast(`${portal}: session verified`, 'success');
-    } else {
-      btn.textContent = 'Fail';
-      btn.style.color = '#f44336';
-      showToast(`${portal}: ${data.error || 'not logged in'}`, 'error');
-    }
-  } catch {
-    btn.textContent = 'Err';
-    btn.style.color = '#f44336';
-    showToast(`${portal}: verification failed`, 'error');
-  }
-  btn.disabled = false;
-  if (btn._verifyTimeout) clearTimeout(btn._verifyTimeout);
-  btn._verifyTimeout = setTimeout(() => { btn.textContent = origText; btn.style.color = ''; }, 15000);
-  loadSessionStatus();
 }
 
 let sessionStatus = {};
@@ -353,10 +324,6 @@ function updateSessionIndicators() {
       statusEl.className = 'session-status session-none';
     }
   });
-}
-
-function updateCredentialIndicators() {
-  loadSessionStatus();
 }
 
 async function startPortalLogin(portal) {
