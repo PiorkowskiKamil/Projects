@@ -24,7 +24,7 @@ import { scoreAllJobs } from './lib/scoring.js';
 import { parseSalaryText } from './lib/salary-parser.js';
 import {
   initCredentialCache, getCredentials, getCredentialCache, setCredentialCache,
-  saveCredentialsToDisk, MASTER_PASSWORD, CREDENTIALS_PATH
+  saveCredentialsToDisk, getMasterPassword, CREDENTIALS_PATH
 } from './lib/credential-vault.js';
 import {
   buildJobContext, buildProfileContext, rateCVText,
@@ -33,6 +33,8 @@ import {
 } from './lib/ai-pipeline.js';
 import { generateCv, generateMasterCv } from './lib/cv-pipeline.js';
 import { openForRegistration, getSession, closeSession, listSessions } from './lib/registration-manager.js';
+import { getSession as getAuthSession } from './lib/session-manager.js';
+import { LOGIN_FNS } from './lib/portal-auth.js';
 import { fillAndMaybeSubmit } from './appliers/external-filler.js';
 import {
   loadQueue, saveQueue, addToQueue, updateQueueItem, removeFromQueue,
@@ -155,8 +157,12 @@ function saveSearchKeywords(keywords) {
   try { atomicWriteJsonSync(KEYWORDS_PATH, keywords); } catch {}
 }
 
-// Initialize credential cache on startup
-initCredentialCache();
+// Initialize credential cache on startup. Async so we can fetch the master
+// password from the macOS Keychain before serving any request. Top-level await
+// is supported here because server.js is loaded as an ES module ("type": "module"
+// in package.json). On import (e.g. by integration tests that import { app }),
+// this still resolves before the module export is consumed.
+await initCredentialCache();
 
 // ── Apply queue helpers ──────────────────────────────────────
 const CVS_DIR = join(__dirname, 'data', 'cvs');
@@ -1194,7 +1200,7 @@ app.post('/api/extract-profile', aiLimiter, async (req, res) => {
 // ── Credential API ───────────────────────────────────────────
 
 app.get('/api/credentials/status', (req, res) => {
-  if (!MASTER_PASSWORD) {
+  if (!getMasterPassword()) {
     return res.json({ enabled: false, portals: [] });
   }
   const cache = getCredentialCache();
@@ -1203,7 +1209,7 @@ app.get('/api/credentials/status', (req, res) => {
 });
 
 app.put('/api/credentials', generalLimiter, (req, res) => {
-  if (!MASTER_PASSWORD) {
+  if (!getMasterPassword()) {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
   }
   const { portal, email, password } = req.body;
@@ -1217,13 +1223,13 @@ app.put('/api/credentials', generalLimiter, (req, res) => {
   let cache = getCredentialCache();
   if (!cache) { cache = {}; setCredentialCache(cache); }
   cache[portal] = { email, password };
-  saveCredentialsToDisk(cache, MASTER_PASSWORD);
+  saveCredentialsToDisk(cache, getMasterPassword());
   console.log(`[vault] Credentials saved for ${portal}`);
   res.json({ saved: true, portal });
 });
 
 app.delete('/api/credentials/:portal', generalLimiter, (req, res) => {
-  if (!MASTER_PASSWORD) {
+  if (!getMasterPassword()) {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
   }
   const { portal } = req.params;
@@ -1232,7 +1238,7 @@ app.delete('/api/credentials/:portal', generalLimiter, (req, res) => {
     return res.status(404).json({ error: `No credentials found for ${portal}`, code: 'NOT_FOUND' });
   }
   delete cache[portal];
-  saveCredentialsToDisk(cache, MASTER_PASSWORD);
+  saveCredentialsToDisk(cache, getMasterPassword());
   console.log(`[vault] Credentials removed for ${portal}`);
   res.json({ deleted: true, portal });
 });
@@ -1253,7 +1259,7 @@ const SESSION_EXPIRY_MS = 72 * 60 * 60 * 1000; // 72 hours
 const activeSessions = {}; // { portal: { browser, page, sessionId } }
 
 app.post('/api/session/start', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD', code: 'UNAVAILABLE' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD', code: 'UNAVAILABLE' });
   const { portal } = req.body;
   if (!portal || !LOGIN_URLS[portal]) {
     return res.status(400).json({ error: `Invalid portal. Use: ${Object.keys(LOGIN_URLS).filter(k => LOGIN_URLS[k]).join(', ')}`, code: 'VALIDATION_ERROR' });
@@ -1296,7 +1302,7 @@ app.post('/api/session/start', generalLimiter, async (req, res) => {
 });
 
 app.post('/api/session/capture', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD', code: 'UNAVAILABLE' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD', code: 'UNAVAILABLE' });
   const { portal } = req.body;
   const session = activeSessions[portal];
   if (!session) {
@@ -1316,7 +1322,7 @@ app.post('/api/session/capture', generalLimiter, async (req, res) => {
     cache[portal].cookies = cookies;
     cache[portal].cookiesCapturedAt = new Date().toISOString();
     cache[portal].cookiesExpiry = new Date(Date.now() + SESSION_EXPIRY_MS).toISOString();
-    saveCredentialsToDisk(cache, MASTER_PASSWORD);
+    saveCredentialsToDisk(cache, getMasterPassword());
 
     // Close the browser
     try { await session.browser.close(); } catch {}
@@ -1369,7 +1375,7 @@ app.get('/api/apply-queue', (req, res) => {
 });
 
 app.post('/api/apply-queue', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) {
+  if (!getMasterPassword()) {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
   }
   const { jobs } = req.body;
@@ -1676,7 +1682,7 @@ app.post('/api/apply-queue/link-cvs', generalLimiter, (req, res) => {
 });
 
 app.post('/api/apply-queue/process', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) {
+  if (!getMasterPassword()) {
     return res.status(503).json({ error: 'Auto-apply requires MASTER_PASSWORD in .env', code: 'UNAVAILABLE' });
   }
   if (isProcessing()) {
@@ -2250,6 +2256,16 @@ mkdirSync(BROWSER_PROFILES_DIR, { recursive: true });
 const portalBrowsers = {}; // { portal: browser }
 
 async function getBrowserForPortal(portal) {
+  // Section 3 wiring: portals registered with a login fn route through the
+  // session-manager so auto re-auth happens on TTL expiry. Currently pracuj
+  // only — other portals stay on the legacy path until their login modules
+  // ship. Session-manager owns the browser for these portals; we deliberately
+  // do NOT cache it in portalBrowsers to avoid two Chromium instances racing
+  // the same userDataDir.
+  if (LOGIN_FNS.has(portal)) {
+    const session = await getAuthSession(portal);
+    return session.browser;
+  }
   if (portalBrowsers[portal] && portalBrowsers[portal].isConnected()) {
     return portalBrowsers[portal];
   }
@@ -2319,8 +2335,30 @@ app.get('/api/profile-sync/events', (req, res) => {
   addSyncSSEClient(res);
 });
 
+// Map auth-class errors thrown from getBrowserForPortal (LoginError or
+// auth_rate_limited from session-manager) into a structured response so the
+// frontend can distinguish "captcha — needs manual login" from a generic
+// scrape crash. 401 for credential failures, 423 (Locked) for human-review,
+// 429 for rate-limit, 500 for everything else.
+function respondWithSyncError(res, err) {
+  const isAuth = err?.name === 'LoginError' || err?.code === 'auth_rate_limited';
+  if (!isAuth) {
+    return res.status(500).json({ error: err.message });
+  }
+  if (err.code === 'auth_rate_limited') {
+    return res.status(429).json({ error: err.message, code: err.code, portal: err.portal });
+  }
+  const status = err.requires_human_review || err.code === 'captcha' || err.code === 'mfa' ? 423 : 401;
+  return res.status(status).json({
+    error: err.message,
+    code: err.code,
+    requires_human_review: !!err.requires_human_review,
+    screenshot: err.screenshot || null
+  });
+}
+
 app.post('/api/profile-sync/push', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal, profile, fields } = req.body;
   if (!portal || !profile || !fields?.length) {
     return res.status(400).json({ error: 'Missing portal, profile, or fields' });
@@ -2329,12 +2367,12 @@ app.post('/api/profile-sync/push', generalLimiter, async (req, res) => {
     const result = await pushToPortal(portal, profile, fields, getCredentials, getBrowserForPortal);
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 
 app.post('/api/profile-sync/pull', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal } = req.body;
   if (!portal) return res.status(400).json({ error: 'Missing portal' });
   try {
@@ -2357,24 +2395,24 @@ app.post('/api/profile-sync/pull', generalLimiter, async (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 
 app.post('/api/profile-sync/upload-cv', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portal, pdfPath } = req.body;
   if (!portal || !pdfPath) return res.status(400).json({ error: 'Missing portal or pdfPath' });
   try {
     const result = await uploadCVToPortal(portal, join(__dirname, pdfPath), getCredentials, getBrowserForPortal);
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 
 app.post('/api/profile-sync/push-all', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { profile, fields, portals } = req.body;
   if (!profile || !fields?.length || !portals?.length) {
     return res.status(400).json({ error: 'Missing profile, fields, or portals' });
@@ -2383,12 +2421,12 @@ app.post('/api/profile-sync/push-all', generalLimiter, async (req, res) => {
     const results = await pushToAll(portals, profile, fields, getCredentials, getBrowserForPortal);
     res.json({ results });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 
 app.post('/api/profile-sync/pull-all', generalLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   const { portals, localProfile } = req.body;
   if (!portals?.length) return res.status(400).json({ error: 'Missing portals' });
   try {
@@ -2412,12 +2450,12 @@ app.post('/api/profile-sync/pull-all', generalLimiter, async (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 
 app.post('/api/profile-sync/generate-and-upload-cv', aiLimiter, async (req, res) => {
-  if (!MASTER_PASSWORD) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
+  if (!getMasterPassword()) return res.status(503).json({ error: 'Requires MASTER_PASSWORD' });
   if (!anthropic) return res.status(503).json({ error: 'Requires ANTHROPIC_API_KEY' });
   const { profile, language, portals } = req.body;
   if (!profile || !portals?.length) return res.status(400).json({ error: 'Missing profile or portals' });
@@ -2432,7 +2470,7 @@ app.post('/api/profile-sync/generate-and-upload-cv', aiLimiter, async (req, res)
     const uploads = await uploadCVToAll(portals, pdfPath, getCredentials, getBrowserForPortal);
     res.json({ pdfPath: gen.cvPdfPath, uploads });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    respondWithSyncError(res, err);
   }
 });
 

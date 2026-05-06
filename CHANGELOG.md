@@ -4,6 +4,13 @@ All notable changes to AI Job Hunter are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Credential vault rebuild — Sections 1–3 of the 2026-05-05 redesign** (`docs/plans/2026-05-05-credential-vault-design.md`) — vault unlocks unattended via macOS Keychain; pracuj re-auths automatically when its session TTL expires.
+  - **Section 1 — Keychain unlock** (`lib/keychain.js`, `lib/credential-vault.js`, `server.js`). Master password resolved from Keychain first, env var fallback. `MASTER_PASSWORD` no longer required at every launch. Optional `VAULT_PERSIST_TO_KEYCHAIN=1` migrates an env-var password into the Keychain. PBKDF2 v2 (600k iters) + AES-256-GCM unchanged.
+  - **Section 2 — Per-portal login modules** (`lib/portal-auth.js`, `lib/portal-auth/_helpers.js`, `lib/portal-auth/pracuj.js`). `LOGIN_FNS` flat map; pracuj-only registration in this section. `LoginError` class with codes `captcha | mfa | invalid_credentials | unknown`. Every failure path captures PNG + HTML + structured JSON inventory under `data/errors/<portal>-login-<stage>-<ts>.{png,html,json}`. Cloudflare interstitial detection on both pre- and post-submit.
+  - **Section 3 — Session manager + pracuj wiring** (`lib/session-manager.js`, `server.js`, `appliers/orchestrator.js`). `getSession(portal)` with 5-min TTL verify cache, 3-fresh-logins/24h rate limit persisted to `data/auth-stats.json`, and per-portal in-flight promise guard so concurrent callers cannot launch two Chromium instances on the same `userDataDir`. `getBrowserForPortal()` delegates to the session-manager for any portal in `LOGIN_FNS`. Orchestrator catches `LoginError` and `auth_rate_limited` from `getBrowser()`; parks the job (`requires_human_review` for captcha/mfa/rate-limit, `failed` for invalid credentials), emits SSE `auth_failed`, continues the cycle. Sync routes (`/api/profile-sync/*`) map auth errors to structured 401 / 423 / 429 responses with `code` + `requires_human_review` + `screenshot` instead of opaque 500s.
+  - Tests: `tests/keychain.test.js`, `tests/credential-vault-keychain.test.js`, `tests/portal-auth.test.js`, `tests/portal-auth-pracuj.test.js`, `tests/session-manager.test.js` (12 scenarios incl. concurrent-caller coalescing).
+
 ### Docs
 - **Feature audit (2026-05-05)** (`docs/2026-05-05-feature-audit.md`) — full keep/remove/redesign inventory across all tabs, views, modals, scrapers, AI pipelines, auto-apply, and standalone HTMLs. Locks scope before next rebuild cycle. Two cross-cutting constraints: zero Anthropic API spend, no feature-flag-gated "better paths". 3 redesigns queued (vault, sync, appliers). 3 architectural questions parked.
 

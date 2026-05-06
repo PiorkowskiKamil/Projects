@@ -425,8 +425,45 @@ export async function processApprovedJobs(getCredentials, getBrowser, options = 
       // Get credentials for this portal (empty object OK — browser profile may have session)
       const creds = getCredentials(item.portal) || {};
 
-      // Get per-portal browser (persistent profile) and applier
-      const browser = dryRun ? null : await getBrowser(item.portal);
+      // Get per-portal browser (persistent profile) and applier.
+      // For portals routed through the session-manager (Section 3, pracuj),
+      // getBrowser may throw LoginError (captcha / invalid_credentials / mfa)
+      // or auth_rate_limited. Catch here, park the job non-retryable, and
+      // continue the cycle — a single auth failure must not crash the queue.
+      let browser;
+      try {
+        browser = dryRun ? null : await getBrowser(item.portal);
+      } catch (authErr) {
+        const isAuth = authErr?.name === 'LoginError' || authErr?.code === 'auth_rate_limited';
+        if (!isAuth) throw authErr;
+        const errMsg = `Auth failure (${authErr.code || 'unknown'}): ${authErr.message}`;
+        const requiresHuman = !!authErr.requires_human_review || authErr.code === 'captcha' || authErr.code === 'mfa' || authErr.code === 'auth_rate_limited';
+        await updateQueueItemLocked(item.jobId, {
+          state: requiresHuman ? 'requires_human_review' : 'failed',
+          error: errMsg,
+          authScreenshot: authErr.screenshot || null,
+          authDomDump: authErr.domDump || null
+        });
+        emitSSE({
+          type: 'auth_failed',
+          jobId: item.jobId,
+          portal: item.portal,
+          code: authErr.code || 'unknown',
+          requiresHuman,
+          error: errMsg,
+          screenshot: authErr.screenshot || null
+        });
+        appendToLog({
+          jobId: item.jobId, portal: item.portal,
+          jobTitle: item.jobTitle, company: item.jobCompany,
+          appliedAt: new Date().toISOString(),
+          result: requiresHuman ? 'requires_human_review' : 'failed',
+          method: 'auto-apply',
+          error: errMsg
+        });
+        results.push({ jobId: item.jobId, status: requiresHuman ? 'requires_human_review' : 'failed', error: errMsg, errorType: 'auth' });
+        continue;
+      }
       const applier = getApplier(item.portal, creds, browser);
       if (!applier) {
         const errMsg = `No applier module for portal: ${item.portal}`;
