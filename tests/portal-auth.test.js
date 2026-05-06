@@ -74,17 +74,19 @@ describe('LoginError', () => {
 // ── LOGIN_FNS lookup ──────────────────────────────────────────────────────────
 
 describe('LOGIN_FNS map', () => {
-  test('has pracuj + pracuj.pl registered as the same function', () => {
-    expect(LOGIN_FNS.has('pracuj')).toBe(true);
-    expect(LOGIN_FNS.has('pracuj.pl')).toBe(true);
-    expect(typeof LOGIN_FNS.get('pracuj')).toBe('function');
-    expect(LOGIN_FNS.get('pracuj.pl')).toBe(LOGIN_FNS.get('pracuj'));
-  });
-
-  test('does NOT register linkedin / justjoin / rocketjobs / nofluffjobs in Section 2', () => {
-    for (const portal of ['linkedin', 'justjoin', 'rocketjobs', 'nofluffjobs']) {
-      expect(LOGIN_FNS.has(portal)).toBe(false);
-    }
+  // Each portal registers under both its short key and the canonical id used
+  // by the orchestrator/server.js. Both keys must point at the same function.
+  test.each([
+    ['pracuj', 'pracuj.pl'],
+    ['linkedin', 'linkedin.com'],
+    ['justjoin', 'justjoin.it'],
+    ['rocketjobs', 'rocketjobs.pl'],
+    ['nofluffjobs', 'nofluffjobs.com']
+  ])('%s and %s both registered as the same function', (short, canonical) => {
+    expect(LOGIN_FNS.has(short)).toBe(true);
+    expect(LOGIN_FNS.has(canonical)).toBe(true);
+    expect(typeof LOGIN_FNS.get(short)).toBe('function');
+    expect(LOGIN_FNS.get(canonical)).toBe(LOGIN_FNS.get(short));
   });
 });
 
