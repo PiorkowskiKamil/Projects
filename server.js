@@ -43,6 +43,7 @@ import {
   registerApplier
 } from './appliers/orchestrator.js';
 import { fetchPage } from './scrapers/firecrawl-client.js';
+import { ensureFirecrawl } from './lib/dependency-bootstrap.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -440,6 +441,26 @@ app.post('/api/scrape', scrapeLimiter, async (req, res) => {
   console.log(`\n[server] Manual scrape triggered${customQuery ? ` with query: "${customQuery}"` : ''}${searchKeywords.length ? ` with ${searchKeywords.length} user keywords` : ''}`);
 
   try {
+    // Preflight: ensure Firecrawl (and its Colima/Docker stack) is up. Fast
+    // path returns immediately when Firecrawl already responds; cold start
+    // can take ~30-90s for Colima + ~10-30s for the Firecrawl containers.
+    try {
+      const boot = await ensureFirecrawl({
+        onProgress: ({ stage }) => console.log(`[scrape preflight] ${stage}`)
+      });
+      if (!boot.alreadyRunning) {
+        console.log('[scrape preflight] dependencies bootstrapped on demand');
+      }
+    } catch (depErr) {
+      scrapeInProgress = false;
+      console.error('[scrape preflight] dependency bootstrap failed:', depErr.message);
+      return res.status(503).json({
+        status: 'dependency_failure',
+        error: depErr.message,
+        code: 'FIRECRAWL_BOOTSTRAP_FAILED'
+      });
+    }
+
     const result = await runScrape(null, { customQuery, searchKeywords });
     stampExpireReasonsAndDetectReposts();
     enrichJobDescriptions().catch(err => console.error('[enrich-desc] Post-scrape enrichment error:', err.message));
